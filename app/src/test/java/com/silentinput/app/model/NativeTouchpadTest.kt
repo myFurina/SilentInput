@@ -214,4 +214,36 @@ class NativeTouchpadTest {
         assertEquals(listOf(TouchpadEmitFrame(listOf(TouchpadContact(0, 8100, 8000)), isTransition = false)), moveOne)
         assertEquals(listOf(TouchpadEmitFrame(emptyList(), isTransition = true)), filter.onAllUp())
     }
+
+    @Test
+    fun `session filter preserves distinct hardware timestamps across entry coalesce flush`() {
+        val filter = NativeTouchpadSessionFilter(initialEntryCoalesceMs = 22L)
+        val c0 = TouchpadContact(0, 4000, 4000)
+        val c1 = TouchpadContact(0, 4080, 4040)
+
+        assertTrue(filter.onDown(listOf(c0), timeMs = 100L, timeUs = 100_000L).isEmpty())
+        assertTrue(filter.onMove(listOf(c1), timeMs = 112L, timeUs = 112_000L).isEmpty())
+
+        val flushedTimeout = filter.onEntryTimeout()
+        assertEquals(
+            listOf(
+                TouchpadEmitFrame(listOf(c0), isTransition = true, timestampUs = 100_000L),
+                TouchpadEmitFrame(listOf(c1), isTransition = false, timestampUs = 112_000L)
+            ),
+            flushedTimeout
+        )
+
+        // Direct move flush after coalesce window also keeps down vs move timestamps separate
+        filter.reset()
+        val c2 = TouchpadContact(0, 4120, 4060)
+        assertTrue(filter.onDown(listOf(c0), timeMs = 200L, timeUs = 200_000L).isEmpty())
+        val flushedOnMove = filter.onMove(listOf(c2), timeMs = 224L, timeUs = 224_000L)
+        assertEquals(
+            listOf(
+                TouchpadEmitFrame(listOf(c0), isTransition = true, timestampUs = 200_000L),
+                TouchpadEmitFrame(listOf(c2), isTransition = false, timestampUs = 224_000L)
+            ),
+            flushedOnMove
+        )
+    }
 }

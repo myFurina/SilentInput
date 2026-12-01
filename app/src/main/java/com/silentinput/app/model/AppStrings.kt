@@ -1,22 +1,36 @@
 package com.silentinput.app.model
 
+import android.content.Context
+import android.content.res.Configuration
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
-enum class AppLanguage(val prefValue: String) {
-    SYSTEM("system"),
-    ZH("zh"),
-    EN("en");
+enum class AppLanguage(val prefValue: String, val nativeName: String) {
+    SYSTEM("system", "Follow System"),
+    ZH("zh", "简体中文"),
+    ZH_HANT("zh-hant", "繁體中文"),
+    EN("en", "English"),
+    PL("pl", "Polski");
 
     companion object {
         fun fromPref(value: String?): AppLanguage {
-            return values().firstOrNull { it.prefValue == value } ?: SYSTEM
+            val normalized = value?.trim()?.lowercase(Locale.ROOT)?.replace('_', '-') ?: ""
+            if (normalized == "zh-hans" || normalized == "zh-cn" || normalized == "zh-sg") {
+                return ZH
+            }
+            if (normalized == "zh-tw" || normalized == "zh-hk" || normalized == "zh-mo") {
+                return ZH_HANT
+            }
+            return entries.firstOrNull { it.prefValue == normalized } ?: SYSTEM
         }
     }
 }
 
-enum class ResolvedLanguage {
-    ZH,
-    EN
+enum class ResolvedLanguage(val bcp47Tag: String, val javaLocale: Locale) {
+    ZH("zh-Hans", Locale.SIMPLIFIED_CHINESE),
+    ZH_HANT("zh-Hant", Locale.TRADITIONAL_CHINESE),
+    EN("en", Locale.ENGLISH),
+    PL("pl", Locale.forLanguageTag("pl"))
 }
 
 data class TuningParamCopy(
@@ -44,221 +58,10 @@ data class TrackpadTuningStrings(
     fun paramCopy(param: TuningParam): TuningParamCopy = params.getValue(param)
 
     companion object {
-        val ZH = TrackpadTuningStrings(
-            proTuneBtn = "手感",
-            presetPrecise = "精准",
-            presetBalanced = "均衡",
-            presetFast = "疾速",
-            presetRaw = "直出",
-            antiLiftWhip = "防甩尾",
-            scrollAxisLock = "滚轮锁轴",
-            autoGravityRotation = "重力纠偏",
-            catBasic = "基础",
-            catCurve = "曲线",
-            catCorrection = "校正",
-            resetDesc = "恢复默认参数",
-            closeDesc = "收起调参面板",
-            params = mapOf(
-                TuningParam.POINTER_SPEED to TuningParamCopy(
-                    short = "速度",
-                    title = "指针速度",
-                    hint = "基础移动倍率 · 越大单位滑动位移越长"
-                ),
-                TuningParam.SCROLL_SPEED to TuningParamCopy(
-                    short = "滚动",
-                    title = "滚动速度",
-                    hint = "独立调节双指滚动快慢 · 不影响指针精度"
-                ),
-                TuningParam.POINTER_ACCEL to TuningParamCopy(
-                    short = "加速",
-                    title = "快滑加速",
-                    hint = "0 为纯粹线性 · 越高快甩跨屏越明显"
-                ),
-                TuningParam.SMOOTHING to TuningParamCopy(
-                    short = "平滑",
-                    title = "防抖平滑",
-                    hint = "自适应滤波消除手抖 · 越大越稳但略增跟手延迟"
-                ),
-                TuningParam.DEADZONE to TuningParamCopy(
-                    short = "死区",
-                    title = "起始死区",
-                    hint = "抑制落指瞬间微颤 · 0mm 为零延迟响应"
-                ),
-                TuningParam.MULTI_TOUCH_COALESCE to TuningParamCopy(
-                    short = "多指",
-                    title = "落指合并",
-                    hint = "双指/三指起手同步窗口 · 越大越防误判单指"
-                ),
-                TuningParam.Y_AXIS_RATIO to TuningParamCopy(
-                    short = "纵横比",
-                    title = "纵向比例",
-                    hint = "Y 轴相对 X 轴倍率 · 手机控宽屏建议调低至 0.7x~0.9x"
-                ),
-                TuningParam.LOW_SPEED_PRECISION to TuningParamCopy(
-                    short = "微操",
-                    title = "低速精度",
-                    hint = "慢移时自动减速稳准 · 正常和快滑不受影响"
-                ),
-                TuningParam.ACCEL_THRESHOLD to TuningParamCopy(
-                    short = "阈值",
-                    title = "加速阈值",
-                    hint = "超过该手速才开启加速 · 越大越接近日常 1:1 线性"
-                ),
-                TuningParam.ACCEL_CURVE to TuningParamCopy(
-                    short = "曲线",
-                    title = "加速幂次",
-                    hint = "小于 1 柔和起跳 · 大于 1 前稳后冲"
-                ),
-                TuningParam.SPEED_CAP to TuningParamCopy(
-                    short = "封顶",
-                    title = "最高倍率",
-                    hint = "限制快甩时的最大加速倍数 · 防止光标飞丢"
-                ),
-                TuningParam.POINTER_INERTIA to TuningParamCopy(
-                    short = "惯性",
-                    title = "指针滑行",
-                    hint = "快甩松手后带阻尼滑行 · 跨屏更省手指"
-                ),
-                TuningParam.ROTATION_DEG to TuningParamCopy(
-                    short = "角度",
-                    title = "握持旋转",
-                    hint = "手动补偿握持偏角 · 整块触控板同步旋转"
-                ),
-                TuningParam.ANGLE_SNAPPING to TuningParamCopy(
-                    short = "拉直",
-                    title = "直线吸附",
-                    hint = "接近横/竖时轻微吸附拉直 · 方便选字与拖滑块"
-                ),
-                TuningParam.EDGE_PALM_MM to TuningParamCopy(
-                    short = "防误触",
-                    title = "边缘保护",
-                    hint = "忽略左右与底边误触宽度 · 展开面板时显示保护区"
-                ),
-                TuningParam.PREDICTION_MS to TuningParamCopy(
-                    short = "预测",
-                    title = "前瞻预测",
-                    hint = "按速度补偿无线传输延迟 · 过高可能轻微过冲"
-                ),
-                TuningParam.SCROLL_FLING_FRICTION to TuningParamCopy(
-                    short = "阻尼",
-                    title = "滚轮阻尼",
-                    hint = "控制双指滚屏惯性衰减 · 越大停得越干脆"
-                ),
-                TuningParam.TAP_TOLERANCE_MM to TuningParamCopy(
-                    short = "轻点",
-                    title = "轻点容差",
-                    hint = "鼠标模式下点击允许的指尖微动毫米数"
-                )
-            )
-        )
-
-        val EN = TrackpadTuningStrings(
-            proTuneBtn = "Tune",
-            presetPrecise = "Precise",
-            presetBalanced = "Balanced",
-            presetFast = "Fast",
-            presetRaw = "Raw",
-            antiLiftWhip = "Anti-Whip",
-            scrollAxisLock = "Axis Lock",
-            autoGravityRotation = "Auto Tilt",
-            catBasic = "Basic",
-            catCurve = "Curve",
-            catCorrection = "Adjust",
-            resetDesc = "Reset tuning to defaults",
-            closeDesc = "Close tuning deck",
-            params = mapOf(
-                TuningParam.POINTER_SPEED to TuningParamCopy(
-                    short = "Speed",
-                    title = "Pointer Speed",
-                    hint = "Base cursor speed multiplier"
-                ),
-                TuningParam.SCROLL_SPEED to TuningParamCopy(
-                    short = "Scroll",
-                    title = "Scroll Speed",
-                    hint = "Two-finger scroll speed multiplier"
-                ),
-                TuningParam.POINTER_ACCEL to TuningParamCopy(
-                    short = "Accel",
-                    title = "Acceleration",
-                    hint = "0 = linear · higher boosts fast flicks"
-                ),
-                TuningParam.SMOOTHING to TuningParamCopy(
-                    short = "Smooth",
-                    title = "Smoothing",
-                    hint = "Adaptive filter to reduce hand tremor"
-                ),
-                TuningParam.DEADZONE to TuningParamCopy(
-                    short = "Deadzone",
-                    title = "Deadzone",
-                    hint = "Ignores tiny wobble on initial touch"
-                ),
-                TuningParam.MULTI_TOUCH_COALESCE to TuningParamCopy(
-                    short = "Merge",
-                    title = "Multi-Touch Merge",
-                    hint = "Syncs staggered 2-finger landing"
-                ),
-                TuningParam.Y_AXIS_RATIO to TuningParamCopy(
-                    short = "Y Ratio",
-                    title = "Vertical Ratio",
-                    hint = "Y speed vs X · ~0.8x for wide screens"
-                ),
-                TuningParam.LOW_SPEED_PRECISION to TuningParamCopy(
-                    short = "Micro",
-                    title = "Micro Precision",
-                    hint = "Slows tiny aim without affecting swipes"
-                ),
-                TuningParam.ACCEL_THRESHOLD to TuningParamCopy(
-                    short = "Thresh",
-                    title = "Accel Threshold",
-                    hint = "Min finger speed before accel kicks in"
-                ),
-                TuningParam.ACCEL_CURVE to TuningParamCopy(
-                    short = "Curve",
-                    title = "Accel Curve",
-                    hint = "< 1 smooth rise · > 1 strong flick kick"
-                ),
-                TuningParam.SPEED_CAP to TuningParamCopy(
-                    short = "Cap",
-                    title = "Speed Cap",
-                    hint = "Max multiplier limit for fast flicks"
-                ),
-                TuningParam.POINTER_INERTIA to TuningParamCopy(
-                    short = "Coast",
-                    title = "Pointer Coast",
-                    hint = "Adds smooth glide after fast flicks"
-                ),
-                TuningParam.ROTATION_DEG to TuningParamCopy(
-                    short = "Angle",
-                    title = "Grip Rotation",
-                    hint = "Manual tilt angle for whole trackpad"
-                ),
-                TuningParam.ANGLE_SNAPPING to TuningParamCopy(
-                    short = "Snap",
-                    title = "Angle Snap",
-                    hint = "Softly straightens horizontal/vertical"
-                ),
-                TuningParam.EDGE_PALM_MM to TuningParamCopy(
-                    short = "Palm",
-                    title = "Edge Guard",
-                    hint = "Blocks palm touches on side/bottom edges"
-                ),
-                TuningParam.PREDICTION_MS to TuningParamCopy(
-                    short = "Predict",
-                    title = "Prediction",
-                    hint = "Velocity lead to offset wireless lag"
-                ),
-                TuningParam.SCROLL_FLING_FRICTION to TuningParamCopy(
-                    short = "Brake",
-                    title = "Scroll Brake",
-                    hint = "Higher stops scroll momentum faster"
-                ),
-                TuningParam.TAP_TOLERANCE_MM to TuningParamCopy(
-                    short = "Tap",
-                    title = "Tap Tolerance",
-                    hint = "Allowed finger wobble for clicks"
-                )
-            )
-        )
+        val ZH: TrackpadTuningStrings get() = AppStrings.ZH.tpTuning
+        val ZH_HANT: TrackpadTuningStrings get() = AppStrings.ZH_HANT.tpTuning
+        val EN: TrackpadTuningStrings get() = AppStrings.EN.tpTuning
+        val PL: TrackpadTuningStrings get() = AppStrings.PL.tpTuning
     }
 }
 
@@ -289,59 +92,40 @@ data class QuickEditStrings(
     val optEnd: String
 ) {
     companion object {
-        val ZH = QuickEditStrings(
-            title = "文本页快捷编辑键",
-            subtitle = "点击勾选显示在文本页横向滑动条中的按钮",
-            reset = "恢复默认",
-            addEditKeyChip = "+",
-            newlineBtn = "换行",
-            enterBtn = "回车",
-            selectAll = "全选",
-            copy = "复制",
-            paste = "粘贴",
-            home = "行首",
-            end = "行尾",
-            optLeft = "← 左移",
-            optRight = "→ 右移",
-            optUp = "↑ 上移",
-            optDown = "↓ 下移",
-            optBackspace = "退格",
-            optDelete = "Del 删除",
-            optUndo = "撤销 Ctrl+Z",
-            optImeSwitch = "切换输入法",
-            optSelectAll = "全选 Ctrl+A",
-            optCopy = "复制 Ctrl+C",
-            optPaste = "粘贴 Ctrl+V",
-            optHome = "行首 Home",
-            optEnd = "行尾 End"
-        )
+        val ZH: QuickEditStrings get() = AppStrings.ZH.quickEdit
+        val ZH_HANT: QuickEditStrings get() = AppStrings.ZH_HANT.quickEdit
+        val EN: QuickEditStrings get() = AppStrings.EN.quickEdit
+        val PL: QuickEditStrings get() = AppStrings.PL.quickEdit
+    }
+}
 
-        val EN = QuickEditStrings(
-            title = "Text Tab Quick Edit Keys",
-            subtitle = "Select buttons shown on the Text tab horizontal bar",
-            reset = "Reset",
-            addEditKeyChip = "+",
-            newlineBtn = "Newline",
-            enterBtn = "Enter",
-            selectAll = "All",
-            copy = "Copy",
-            paste = "Paste",
-            home = "Home",
-            end = "End",
-            optLeft = "← Left",
-            optRight = "→ Right",
-            optUp = "↑ Up",
-            optDown = "↓ Down",
-            optBackspace = "Backspace",
-            optDelete = "Del",
-            optUndo = "Undo Ctrl+Z",
-            optImeSwitch = "IME Switch",
-            optSelectAll = "Select All",
-            optCopy = "Copy Ctrl+C",
-            optPaste = "Paste Ctrl+V",
-            optHome = "Home",
-            optEnd = "End"
-        )
+data class ClipboardPullStrings(
+    val pullBtn: String,
+    val dialogTitle: String,
+    val refreshDesc: String,
+    val closeDesc: String,
+    val loading: String,
+    val statusComplete: (chars: Int, lines: Int) -> String,
+    val statusTruncated: (chars: Int) -> String,
+    val previewFoldHint: (totalChars: Int) -> String,
+    val expandPreviewBtn: String,
+    val insertBtn: String,
+    val copyBtn: String,
+    val copyTruncatedBtn: String,
+    val copiedToast: (chars: Int) -> String,
+    val copyFailedToast: String,
+    val insertedToast: String,
+    val emptyToast: String,
+    val disabledToast: String,
+    val unavailableToast: String,
+    val timeoutToast: String,
+    val notConnectedToast: String
+) {
+    companion object {
+        val ZH: ClipboardPullStrings get() = AppStrings.ZH.clipboardPull
+        val ZH_HANT: ClipboardPullStrings get() = AppStrings.ZH_HANT.clipboardPull
+        val EN: ClipboardPullStrings get() = AppStrings.EN.clipboardPull
+        val PL: ClipboardPullStrings get() = AppStrings.PL.clipboardPull
     }
 }
 
@@ -352,782 +136,323 @@ object AppLocaleResolver {
     ): ResolvedLanguage {
         return when (language) {
             AppLanguage.ZH -> ResolvedLanguage.ZH
+            AppLanguage.ZH_HANT -> ResolvedLanguage.ZH_HANT
             AppLanguage.EN -> ResolvedLanguage.EN
+            AppLanguage.PL -> ResolvedLanguage.PL
             AppLanguage.SYSTEM -> {
                 val lang = systemLocale.language.lowercase(Locale.ROOT)
-                if (lang == "zh") ResolvedLanguage.ZH else ResolvedLanguage.EN
+                val script = systemLocale.script.lowercase(Locale.ROOT)
+                val country = systemLocale.country.uppercase(Locale.ROOT)
+                when {
+                    lang == "zh" && (script == "hant" || country in setOf("TW", "HK", "MO")) -> ResolvedLanguage.ZH_HANT
+                    lang == "zh" -> ResolvedLanguage.ZH
+                    lang == "pl" -> ResolvedLanguage.PL
+                    else -> ResolvedLanguage.EN
+                }
             }
         }
     }
 }
 
-data class AppStrings(
+interface AppStrings {
     // Common / Navigation
-    val settings: String,
-    val tabKeyboard: String,
-    val tabTrackpad: String,
-    val tabText: String,
-    val bannerBtDisconnected: String,
-    val bannerLanDisconnected: String,
-    val bannerUsbDisconnected: String,
-    val bannerSettingsAction: String,
-    val done: String,
+    val settings: String
+    val tabKeyboard: String
+    val tabTrackpad: String
+    val tabText: String
+    val bannerBtDisconnected: String
+    val bannerLanDisconnected: String
+    val bannerUsbDisconnected: String
+    val bannerSettingsAction: String
+    val done: String
 
     // Connection Status Formatter
-    val statusFallbackPcName: String,
-    val statusBtPrefix: String,
-    val statusBtConnectedTo: (deviceName: String, latText: String) -> String,
-    val statusBtConnecting: String,
-    val statusBtDisconnected: String,
-    val statusLanPrefix: String,
-    val statusUsbPrefix: String,
-    val statusPlaintextShortTag: String,
-    val statusNetConnected: (prefix: String, latText: String, encTag: String) -> String,
-    val statusVerifyingKey: (prefix: String) -> String,
-    val statusConnecting: (prefix: String) -> String,
-    val statusReconnecting: (prefix: String) -> String,
-    val statusDisconnected: (prefix: String) -> String,
-    val statusDialogTlsTag: String,
-    val statusDialogPlaintextTag: String,
-    val statusDialogConnected: (latStr: String, encStr: String) -> String,
-    val statusDialogVerifyingKey: String,
-    val statusDialogVerifyingPairingKey: String,
-    val statusDialogConnecting: String,
-    val statusDialogError: (err: String) -> String,
-    val statusDialogReconnecting: String,
-    val statusDialogDisconnected: String,
-    val statusHighLatencyTag: (latencyMs: Long) -> String,
+    val statusFallbackPcName: String
+    val statusBtPrefix: String
+    val statusBtConnectedTo: (deviceName: String, latText: String) -> String
+    val statusBtConnecting: String
+    val statusBtDisconnected: String
+    val statusLanPrefix: String
+    val statusUsbPrefix: String
+    val statusPlaintextShortTag: String
+    val statusNetConnected: (prefix: String, latText: String, encTag: String) -> String
+    val statusVerifyingKey: (prefix: String) -> String
+    val statusConnecting: (prefix: String) -> String
+    val statusReconnecting: (prefix: String) -> String
+    val statusDisconnected: (prefix: String) -> String
+    val statusDialogTlsTag: String
+    val statusDialogPlaintextTag: String
+    val statusDialogConnected: (latStr: String, encStr: String) -> String
+    val statusDialogVerifyingKey: String
+    val statusDialogVerifyingPairingKey: String
+    val statusDialogConnecting: String
+    val statusDialogError: (err: String) -> String
+    val statusDialogReconnecting: String
+    val statusDialogDisconnected: String
+    val statusHighLatencyTag: (latencyMs: Long) -> String
 
     // NetworkClient Errors
-    val netErrEmptyIp: String,
-    val netErrInvalidIp: String,
-    val lanErrLoopbackNotAllowed: String,
-    val netErrEmptyToken: String,
-    val netErrInvalidTokenFormat: String,
-    val netErrTlsInitFailed: (detail: String?) -> String,
-    val netErrTooManyAttempts: String,
-    val netErrWrongToken: String,
-    val netErrInvalidOrUnauth: String,
-    val netErrTofuMismatch: String,
-    val netErrTlsHandshakeFailed: String,
-    val netErrCleartextBlocked: String,
-    val netErrConnectFailedHost: String,
-    val netErrTimeout: String,
-    val netErrGenericFailed: String,
-    val netErrReconnectExhausted: String,
-    val netErrOpenFailed: (detail: String?) -> String,
+    val netErrEmptyIp: String
+    val netErrInvalidIp: String
+    val lanErrLoopbackNotAllowed: String
+    val netErrEmptyToken: String
+    val netErrInvalidTokenFormat: String
+    val netErrTlsInitFailed: (detail: String?) -> String
+    val netErrTooManyAttempts: String
+    val netErrWrongToken: String
+    val netErrInvalidOrUnauth: String
+    val netErrKickedByPc: String
+    val netErrTofuMismatch: String
+    val netErrTlsHandshakeFailed: String
+    val netErrCleartextBlocked: String
+    val netErrConnectFailedHost: String
+    val netErrTimeout: String
+    val netErrGenericFailed: String
+    val netErrReconnectExhausted: String
+    val netErrOpenFailed: (detail: String?) -> String
 
     // BluetoothCompanionClient Status
-    val btStatusDisconnected: String,
-    val btStatusConnecting: (deviceName: String) -> String,
-    val btStatusConnected: (deviceName: String) -> String,
-    val btStatusConnectFailed: String,
-    val btStatusAuthFailed: (msg: String?) -> String,
-    val btStatusConnectionLost: String,
+    val btStatusDisconnected: String
+    val btStatusConnecting: (deviceName: String) -> String
+    val btStatusConnected: (deviceName: String) -> String
+    val btStatusConnectFailed: String
+    val btStatusAuthFailed: (msg: String?) -> String
+    val btStatusConnectionLost: String
 
     // Settings Dialog
-    val settingsTabUsb: String,
-    val settingsTabLan: String,
-    val settingsTabBluetooth: String,
-    val usbProtocolTls: String,
-    val usbProtocolPlaintext: String,
-    val lanIpLabel: String,
-    val lanIpPlaceholder: String,
-    val lanTokenLabel: String,
-    val lanTokenPlaceholder: String,
-    val lanTokenShowDesc: String,
-    val lanTokenHideDesc: String,
-    val lanTlsTitle: String,
-    val lanTlsSubtitleOn: String,
-    val lanTlsSubtitleOff: String,
-    val certMismatchTitle: (host: String) -> String,
-    val certMismatchDetails: (savedFp: String, newFp: String) -> String,
-    val certTrustAndReconnect: String,
-    val certPinnedFingerprintLabel: (fp: String) -> String,
-    val certResetPinnedBtn: String,
-    val btnConnecting: String,
-    val btnVerifyingKey: String,
-    val btnDisconnect: String,
-    val btnStopReconnect: String,
-    val btnConnect: String,
-    val btnCancel: String,
-    val btnSave: String,
-    val lanQrScanBtn: String,
-    val lanQrScanTitle: String,
-    val lanQrScanHint: String,
-    val lanQrInvalidErr: String,
-    val lanQrNoIpErr: String,
-    val lanQrCameraDenied: String,
-    val lanQrCameraError: String,
-    val lanQrProbingIp: String,
-    val lanQrPickIpTitle: (hostName: String) -> String,
-    val lanQrPickIpHint: String,
-    val lanQrReachableTag: String,
-    val lanQrPairedToast: (name: String, endpoint: String) -> String,
-    val lanSavedHostsTitle: String,
-    val lanSavedHostActiveTag: String,
-    val lanSavedHostNeedsKeyTag: String,
-    val lanSavedHostRenameTitle: String,
-    val lanSavedHostNameLabel: String,
-    val lanSavedHostRenameDesc: String,
-    val lanSavedHostDeleteDesc: String,
-    val lanSavedHostStarAddDesc: String,
-    val lanSavedHostStarRemoveDesc: String,
-    val lanSavedHostNeedsKeyToast: String,
-    val btSystemTitle: String,
-    val btSystemNoPermission: String,
-    val btSystemOnCount: (count: Int) -> String,
-    val btSystemOff: String,
-    val btRefreshContentDesc: String,
-    val btPermissionCardBody: String,
-    val btGrantPermissionBtn: String,
-    val btDisabledHint: String,
-    val btConnectedToLabel: (name: String, latStr: String) -> String,
-    val btDisconnectBtn: String,
-    val btConnectingFallback: String,
-    val btFavoriteDevicesTitle: String,
-    val btFavoriteTip: String,
-    val btPairedDevicesTitle: (count: Int) -> String,
-    val btPairedEmptySummary: String,
-    val btPairedNonEmptySummary: String,
-    val btPairedEmptyBody: String,
-    val btStarRemoveDesc: String,
-    val btStarAddDesc: String,
-    val btLastUsedBadge: String,
-    val btComputerDevice: (address: String) -> String,
-    val btRowConnecting: String,
-    val btRowConnect: String,
-    val collapseDesc: String,
-    val expandDesc: String,
+    val settingsTabUsb: String
+    val settingsTabLan: String
+    val settingsTabBluetooth: String
+    val usbProtocolTls: String
+    val usbProtocolPlaintext: String
+    val lanIpLabel: String
+    val lanIpPlaceholder: String
+    val lanTokenLabel: String
+    val lanTokenPlaceholder: String
+    val lanTokenShowDesc: String
+    val lanTokenHideDesc: String
+    val lanTlsTitle: String
+    val lanTlsSubtitleOn: String
+    val lanTlsSubtitleOff: String
+    val certMismatchTitle: (host: String) -> String
+    val certMismatchDetails: (savedFp: String, newFp: String) -> String
+    val certTrustAndReconnect: String
+    val certPinnedFingerprintLabel: (fp: String) -> String
+    val certResetPinnedBtn: String
+    val btnConnecting: String
+    val btnVerifyingKey: String
+    val btnDisconnect: String
+    val btnStopReconnect: String
+    val btnConnect: String
+    val btnCancel: String
+    val btnSave: String
+    val lanQrScanBtn: String
+    val lanQrScanTitle: String
+    val lanQrScanHint: String
+    val lanQrInvalidErr: String
+    val lanQrNoIpErr: String
+    val lanQrCameraDenied: String
+    val lanQrCameraError: String
+    val lanQrProbingIp: String
+    val lanQrPickIpTitle: (hostName: String) -> String
+    val lanQrPickIpHint: String
+    val lanQrReachableTag: String
+    val lanQrPairedToast: (name: String, endpoint: String) -> String
+    val lanSavedHostsTitle: String
+    val lanSavedHostActiveTag: String
+    val lanSavedHostNeedsKeyTag: String
+    val lanSavedHostRenameTitle: String
+    val lanSavedHostNameLabel: String
+    val lanSavedHostRenameDesc: String
+    val lanSavedHostDeleteDesc: String
+    val lanSavedHostStarAddDesc: String
+    val lanSavedHostStarRemoveDesc: String
+    val lanSavedHostNeedsKeyToast: String
+    val btSystemTitle: String
+    val btSystemNoPermission: String
+    val btSystemOnCount: (count: Int) -> String
+    val btSystemOff: String
+    val btRefreshContentDesc: String
+    val btPermissionCardBody: String
+    val btGrantPermissionBtn: String
+    val btDisabledHint: String
+    val btConnectedToLabel: (name: String, latStr: String) -> String
+    val btDisconnectBtn: String
+    val btConnectingFallback: String
+    val btFavoriteDevicesTitle: String
+    val btFavoriteTip: String
+    val btPairedDevicesTitle: (count: Int) -> String
+    val btPairedEmptySummary: String
+    val btPairedNonEmptySummary: String
+    val btPairedEmptyBody: String
+    val btStarRemoveDesc: String
+    val btStarAddDesc: String
+    val btLastUsedBadge: String
+    val btComputerDevice: (address: String) -> String
+    val btRowConnecting: String
+    val btRowConnect: String
+    val collapseDesc: String
+    val expandDesc: String
 
     // More Settings & Language
-    val moreSettingsTitle: String,
-    val moreSettingsSummary: (silentOn: Boolean, darkOn: Boolean, langLabel: String, snippetCount: Int) -> String,
-    val languageSettingTitle: String,
-    val languageOptionSystem: String,
-    val languageOptionZh: String,
-    val languageOptionEn: String,
-    val languageShortSystem: String,
-    val languageShortZh: String,
-    val languageShortEn: String,
-    val silentModeTitle: String,
-    val silentModeSubtitle: String,
-    val darkModeTitle: String,
-    val darkModeSubtitle: String,
-    val inlineTrackpadTitle: String,
-    val inlineTrackpadSubtitle: String,
-    val nativeTouchpadTitle: String,
-    val nativeTouchpadSubtitle: String,
-    val naturalScrollingTitle: String,
-    val naturalScrollingSubtitle: String,
-    val imeSwitchTitle: String,
-    val imeSwitchSubtitle: String,
-    val imeSwitchPresetCustom: String,
-    val imeSwitchPresetOff: String,
-    val imeSwitchCustomPlaceholder: String,
-    val imeSwitchSaveBtn: String,
-    val imeSwitchQuickChip: (label: String) -> String,
-    val imeSwitchQuickMenuSettings: String,
-    val snippetsTitle: String,
-    val snippetsPlaceholder: String,
-    val snippetsAddBtn: String,
-    val snippetsDeleteDesc: String,
-    val showSnippetsTitle: String,
-    val showSnippetsSubtitle: String,
+    val moreSettingsTitle: String
+    val moreSettingsSummary: (silentOn: Boolean, darkOn: Boolean, langLabel: String, snippetCount: Int) -> String
+    val languageSettingTitle: String
+    val languageOptionSystem: String
+    val languageOptionZh: String
+    val languageOptionZhHant: String
+    val languageOptionEn: String
+    val languageOptionPl: String
+    val languageShortSystem: String
+    val languageShortZh: String
+    val languageShortZhHant: String
+    val languageShortEn: String
+    val languageShortPl: String
+    val silentModeTitle: String
+    val silentModeSubtitle: String
+    val darkModeTitle: String
+    val darkModeSubtitle: String
+    val lightThemeTitle: String
+    val darkThemeTitle: String
+    val inlineTrackpadTitle: String
+    val inlineTrackpadSubtitle: String
+    val nativeTouchpadTitle: String
+    val nativeTouchpadSubtitle: String
+    val naturalScrollingTitle: String
+    val naturalScrollingSubtitle: String
+    val imeSwitchTitle: String
+    val imeSwitchSubtitle: String
+    val imeSwitchPresetCustom: String
+    val imeSwitchPresetOff: String
+    val imeSwitchCustomPlaceholder: String
+    val imeSwitchSaveBtn: String
+    val imeSwitchQuickChip: (label: String) -> String
+    val imeSwitchQuickMenuSettings: String
+    val snippetsTitle: String
+    val snippetsPlaceholder: String
+    val snippetsAddBtn: String
+    val snippetsDeleteDesc: String
+    val showSnippetsTitle: String
+    val showSnippetsSubtitle: String
 
     // Help & About
-    val helpEntryTitle: String,
-    val helpEntrySubtitle: String,
-    val helpDialogTitle: String,
-    val helpVersionLicense: (versionName: String) -> String,
-    val helpDaemonVersion: (version: String) -> String,
-    val helpProjectSummary: String,
-    val helpLinksTitle: String,
-    val helpRepoLabel: String,
-    val helpReleasesLabel: String,
-    val helpIssuesLabel: String,
-    val helpCopyAction: String,
-    val helpCopiedFeedback: String,
-    val helpOpenAction: String,
-    val helpTipsTitle: String,
-    val helpTipsBody: String,
+    val helpEntryTitle: String
+    val helpEntrySubtitle: String
+    val helpDialogTitle: String
+    val helpVersionLicense: (versionName: String) -> String
+    val helpDaemonVersion: (version: String) -> String
+    val helpProjectSummary: String
+    val helpLinksTitle: String
+    val helpRepoLabel: String
+    val helpReleasesLabel: String
+    val helpIssuesLabel: String
+    val helpCopyAction: String
+    val helpCopiedFeedback: String
+    val helpOpenAction: String
+    val helpTipsTitle: String
+    val helpTipsBody: String
 
     // Keyboard Screen
-    val kbShortcutsTitle: String,
-    val kbImeSwitch: String,
-    val kbImeSwitchCustom: (label: String) -> String,
-    val kbSpace: String,
-    val kbEnter: String,
-    val kbBackspace: String,
-    val kbCopy: String,
-    val kbPaste: String,
-    val kbUndo: String,
-    val kbSelectAll: String,
-    val kbScreenshot: String,
-    val kbModifiersPending: (prefix: String) -> String,
-    val kbModifiersTitle: String,
-    val kbModifiersTapHint: String,
-    val kbCollapseMiniFull: String,
-    val kbExpandMiniFull: String,
-    val kbMiniTabAlphaNum: String,
-    val kbMiniTabFNav: String,
-    val kbLandscapeBtn: String,
-    val kbLandscapeExitBtn: String,
-    val kbLandscapeFnToggle: String,
-    val kbLandscapeDisconnectedChip: String,
-    val kbLandscapeModHint: String,
-    val kbNavigationTitle: String,
+    val kbShortcutsTitle: String
+    val kbImeSwitch: String
+    val kbImeSwitchCustom: (label: String) -> String
+    val kbSpace: String
+    val kbEnter: String
+    val kbBackspace: String
+    val kbCopy: String
+    val kbPaste: String
+    val kbUndo: String
+    val kbSelectAll: String
+    val kbScreenshot: String
+    val kbModifiersPending: (prefix: String) -> String
+    val kbModifiersTitle: String
+    val kbModifiersTapHint: String
+    val kbCollapseMiniFull: String
+    val kbExpandMiniFull: String
+    val kbMiniTabAlphaNum: String
+    val kbMiniTabFNav: String
+    val kbLandscapeBtn: String
+    val kbLandscapeExitBtn: String
+    val kbLandscapeFnToggle: String
+    val kbLandscapeDisconnectedChip: String
+    val kbLandscapeModHint: String
+    val kbNavigationTitle: String
 
     // Trackpad Screen
-    val tpHoldingLeftBtn: String,
-    val tpDragSelectBtn: String,
-    val tpScreenshotBtn: String,
-    val tpHoldingHint: String,
-    val tpDefaultHint: String,
-    val tpNativeHint: String,
-    val tpSurfaceStandaloneDefaultHint: String,
-    val tpReleaseLeftBtn: String,
-    val tpLeftBtn: String,
-    val tpRightBtn: String,
-    val tpSensitivityLabel: (formatted: String) -> String,
-    val tpTuning: TrackpadTuningStrings,
+    val tpHoldingLeftBtn: String
+    val tpDragSelectBtn: String
+    val tpScreenshotBtn: String
+    val tpHoldingHint: String
+    val tpDefaultHint: String
+    val tpNativeHint: String
+    val tpSurfaceStandaloneDefaultHint: String
+    val tpReleaseLeftBtn: String
+    val tpLeftBtn: String
+    val tpRightBtn: String
+    val tpSensitivityLabel: (formatted: String) -> String
+    val tpTuning: TrackpadTuningStrings
 
     // Text Sender Screen
-    val txtTitle: String,
-    val txtPlaceholder: String,
-    val txtClearInputDesc: String,
-    val txtTargetTerminal: String,
-    val txtTargetApp: String,
-    val txtTargetDirect: String,
-    val txtDirectDesktopHint: String,
-    val txtDirectHeadlessHint: String,
-    val txtDirectHeadlessUnsupportedError: String,
-    val txtDirectLargeUnicodeWarning: (count: Int) -> String,
-    val txtOptionEnter: String,
-    val txtOptionClear: String,
-    val txtSendToPc: String,
-    val txtUndoBtn: String,
-    val txtAddSnippetChip: String,
-    val txtCursorEditTitle: String,
-    val txtCursorBackspace: String,
-    val txtCursorEnter: String,
-    val txtInlineTrackpadHint: String,
-    val txtInlineNativeTrackpadHint: String,
-    val txtTextTooLongError: (limit: Int) -> String,
-    val txtQueueBusyToast: String,
+    val txtTitle: String
+    val txtPlaceholder: String
+    val txtPasswordPlaceholder: String
+    val txtPasswordShowDesc: String
+    val txtPasswordHideDesc: String
+    val txtPasswordKeyboardAllowUnicodeDesc: String
+    val txtPasswordKeyboardSafeDesc: String
+    val txtPasswordImeBtn: String
+    val txtPasswordLeaveTitle: String
+    val txtPasswordLeaveMessage: String
+    val txtPasswordLeaveConfirm: String
+    val txtPasswordLeaveCancel: String
+    val txtClearInputDesc: String
+    val txtTargetTerminal: String
+    val txtTargetApp: String
+    val txtTargetDirect: String
+    val txtDirectHeadlessUnsupportedError: String
+    val txtDirectLargeUnicodeWarning: (count: Int) -> String
+    val txtOptionEnter: String
+    val txtOptionClear: String
+    val txtSendToPc: String
+    val txtUndoBtn: String
+    val txtAddSnippetChip: String
+    val txtCursorEditTitle: String
+    val txtCursorBackspace: String
+    val txtCursorEnter: String
+    val txtInlineTrackpadHint: String
+    val txtInlineNativeTrackpadHint: String
+    val txtTextTooLongError: (limit: Int) -> String
+    val txtQueueBusyToast: String
     val quickEdit: QuickEditStrings
-) {
+    val clipboardPull: ClipboardPullStrings
+
     companion object {
-        val ZH = AppStrings(
-            settings = "设置",
-            tabKeyboard = "键盘",
-            tabTrackpad = "触控板",
-            tabText = "文本",
-            bannerBtDisconnected = "蓝牙未连接，点击进入设置连接",
-            bannerLanDisconnected = "局域网未连接，点击进入设置连接",
-            bannerUsbDisconnected = "USB未连接，点击进入设置连接",
-            bannerSettingsAction = "设置 >",
-            done = "完成",
+        private val jvmCache = ConcurrentHashMap<ResolvedLanguage, AppStrings>()
 
-            statusFallbackPcName = "电脑",
-            statusBtPrefix = "蓝牙",
-            statusBtConnectedTo = { deviceName, latText -> "蓝牙: 已连接至 $deviceName$latText" },
-            statusBtConnecting = "蓝牙: 正在连接...",
-            statusBtDisconnected = "蓝牙: 未连接",
-            statusLanPrefix = "局域网",
-            statusUsbPrefix = "USB",
-            statusPlaintextShortTag = " (明文)",
-            statusNetConnected = { prefix, latText, encTag -> "$prefix: 已连接$latText$encTag" },
-            statusVerifyingKey = { prefix -> "$prefix: 正在验证密钥..." },
-            statusConnecting = { prefix -> "$prefix: 正在连接..." },
-            statusReconnecting = { prefix -> "$prefix: 正在重连..." },
-            statusDisconnected = { prefix -> "$prefix: 未连接" },
-            statusDialogTlsTag = " [TLS加密]",
-            statusDialogPlaintextTag = " [明文传输]",
-            statusDialogConnected = { latStr, encStr -> "状态: 已连接$latStr$encStr" },
-            statusDialogVerifyingKey = "状态: 正在验证密钥...",
-            statusDialogVerifyingPairingKey = "状态: 正在验证配对密钥...",
-            statusDialogConnecting = "状态: 正在连接...",
-            statusDialogError = { err -> "状态: $err" },
-            statusDialogReconnecting = "状态: 正在重连...",
-            statusDialogDisconnected = "状态: 未连接",
-            statusHighLatencyTag = { latencyMs -> " (${latencyMs}ms 高延迟)" },
+        val ZH: AppStrings get() = forResolved(ResolvedLanguage.ZH)
+        val ZH_HANT: AppStrings get() = forResolved(ResolvedLanguage.ZH_HANT)
+        val EN: AppStrings get() = forResolved(ResolvedLanguage.EN)
+        val PL: AppStrings get() = forResolved(ResolvedLanguage.PL)
 
-            netErrEmptyIp = "请输入电脑 IP 地址",
-            netErrInvalidIp = "连接地址格式无效，请检查 IP 输入",
-            lanErrLoopbackNotAllowed = "局域网模式不可使用回环地址 127.0.0.1，请使用 USB 模式",
-            netErrEmptyToken = "请输入配对密钥",
-            netErrInvalidTokenFormat = "密钥格式无效：需使用 si_ 开头的 46 位密钥，或直接扫码配对",
-            netErrTlsInitFailed = { detail -> "TLS 初始化失败: ${detail ?: "未知错误"}" },
-            netErrTooManyAttempts = "配对密钥错误次数过多，请稍后再试",
-            netErrWrongToken = "配对密钥错误",
-            netErrInvalidOrUnauth = "配对密钥无效或未认证",
-            netErrTofuMismatch = "电脑证书指纹已变更，已拦截连接",
-            netErrTlsHandshakeFailed = "TLS 握手失败 (电脑端未开启加密或证书异常)",
-            netErrCleartextBlocked = "系统禁止明文传输",
-            netErrConnectFailedHost = "无法连接电脑 (请检查 IP、端口及服务状态)",
-            netErrTimeout = "连接超时 (请检查局域网连接)",
-            netErrGenericFailed = "连接失败",
-            netErrReconnectExhausted = "自动重连已停止，请检查网络后手动重连",
-            netErrOpenFailed = { detail -> "建立连接失败: ${detail ?: "未知错误"}" },
-
-            btStatusDisconnected = "未连接",
-            btStatusConnecting = { deviceName -> "正在连接 $deviceName..." },
-            btStatusConnected = { deviceName -> "已连接到 $deviceName" },
-            btStatusConnectFailed = "连接失败，请确认电脑端已启动服务并处于蓝牙已配对状态",
-            btStatusAuthFailed = { msg -> "认证失败: ${msg?.takeIf { it.isNotBlank() } ?: "密钥错误"}" },
-            btStatusConnectionLost = "连接已断开",
-
-            settingsTabUsb = "USB",
-            settingsTabLan = "局域网",
-            settingsTabBluetooth = "蓝牙",
-            usbProtocolTls = "协议: TLS (WSS) · 需与电脑端一致（可在「局域网」页切换）",
-            usbProtocolPlaintext = "协议: 明文 (WS) · 需与电脑端一致（可在「局域网」页切换）",
-            lanIpLabel = "电脑 IP",
-            lanIpPlaceholder = "输入 IP，例如 192.168.1.10",
-            lanTokenLabel = "配对密钥",
-            lanTokenPlaceholder = "si_ 开头的 46 位密钥，或直接扫码",
-            lanTokenShowDesc = "显示配对密钥",
-            lanTokenHideDesc = "隐藏配对密钥",
-            lanTlsTitle = "TLS 传输加密 (WSS)",
-            lanTlsSubtitleOn = "开启 WSS 加密连接（需与电脑端一致）",
-            lanTlsSubtitleOff = "明文 WS 连接（需电脑端同步关闭 TLS）",
-            certMismatchTitle = { host -> "检测到 $host 证书指纹变更" },
-            certMismatchDetails = { savedFp, newFp -> "已保存: $savedFp\n新证书: $newFp" },
-            certTrustAndReconnect = "信任新证书并重连",
-            certPinnedFingerprintLabel = { fp -> "已固定证书指纹: $fp" },
-            certResetPinnedBtn = "清除信任",
-            btnConnecting = "正在连接...",
-            btnVerifyingKey = "正在验证密钥...",
-            btnDisconnect = "断开",
-            btnStopReconnect = "停止重连",
-            btnConnect = "连接",
-            btnCancel = "取消",
-            btnSave = "保存",
-            lanQrScanBtn = "扫码配对",
-            lanQrScanTitle = "扫描电脑端二维码",
-            lanQrScanHint = "请在电脑控制中心点击「扫码配对」，或运行 silentinput qr",
-            lanQrInvalidErr = "二维码无效或密钥格式不受支持，请使用新版电脑端重新生成",
-            lanQrNoIpErr = "二维码中未包含有效的局域网 IP",
-            lanQrCameraDenied = "未授予相机权限，可在系统设置开启后使用扫码配对",
-            lanQrCameraError = "无法启动相机预览",
-            lanQrProbingIp = "正在检测可用局域网 IP...",
-            lanQrPickIpTitle = { hostName -> "选择主机 IP ($hostName)" },
-            lanQrPickIpHint = "该电脑有多个网络接口地址，请选择手机当前可连的地址：",
-            lanQrReachableTag = "可达",
-            lanQrPairedToast = { name, endpoint -> "已导入主机 $name ($endpoint)" },
-            lanSavedHostsTitle = "常用主机",
-            lanSavedHostActiveTag = "当前",
-            lanSavedHostNeedsKeyTag = "需更新密钥",
-            lanSavedHostRenameTitle = "重命名主机",
-            lanSavedHostNameLabel = "主机备注名",
-            lanSavedHostRenameDesc = "重命名",
-            lanSavedHostDeleteDesc = "删除",
-            lanSavedHostStarAddDesc = "置顶常用",
-            lanSavedHostStarRemoveDesc = "取消置顶",
-            lanSavedHostNeedsKeyToast = "旧版密钥已失效，请点击扫码配对或输入新密钥",
-            btSystemTitle = "系统蓝牙",
-            btSystemNoPermission = "未授予蓝牙权限 · 点击开关或下方按钮授权",
-            btSystemOnCount = { count -> "已开启 · 已配对 $count 台设备" },
-            btSystemOff = "已关闭 · 请开启系统蓝牙",
-            btRefreshContentDesc = "刷新蓝牙状态",
-            btPermissionCardBody = "需要蓝牙连接权限以与电脑进行通信",
-            btGrantPermissionBtn = "开启蓝牙权限",
-            btDisabledHint = "手机系统蓝牙已关闭，可使用上方开关开启并自动刷新状态",
-            btConnectedToLabel = { name, latStr -> "状态: 已连接至 $name$latStr" },
-            btDisconnectBtn = "断开连接",
-            btConnectingFallback = "正在连接...",
-            btFavoriteDevicesTitle = "常用设备",
-            btFavoriteTip = "点 ☆ 置顶常用",
-            btPairedDevicesTitle = { count -> "已配对设备 ($count)" },
-            btPairedEmptySummary = "暂无已配对设备",
-            btPairedNonEmptySummary = "展开以连接或勾选 ☆ 常用设备",
-            btPairedEmptyBody = "暂无已配对设备。\n请先在手机系统设置中与电脑完成蓝牙配对，再点上方刷新按钮。",
-            btStarRemoveDesc = "取消常用设备",
-            btStarAddDesc = "设为常用设备",
-            btLastUsedBadge = "(上次连接)",
-            btComputerDevice = { address -> "电脑设备 ($address)" },
-            btRowConnecting = "连接中",
-            btRowConnect = "连接",
-            collapseDesc = "收起",
-            expandDesc = "展开",
-
-            moreSettingsTitle = "更多设置",
-            moreSettingsSummary = { silentOn, darkOn, langLabel, snippetCount ->
-                "静音 ${if (silentOn) "开" else "关"} · ${if (darkOn) "深色" else "浅色"} · $langLabel · 短语 $snippetCount"
-            },
-            languageSettingTitle = "语言 / Language",
-            languageOptionSystem = "跟随系统 / System",
-            languageOptionZh = "简体中文",
-            languageOptionEn = "English",
-            languageShortSystem = "跟随系统",
-            languageShortZh = "中文",
-            languageShortEn = "EN",
-            silentModeTitle = "静音模式",
-            silentModeSubtitle = "禁用触感振动",
-            darkModeTitle = "深色模式",
-            darkModeSubtitle = "",
-            inlineTrackpadTitle = "文本页内嵌触控板",
-            inlineTrackpadSubtitle = "",
-            nativeTouchpadTitle = "原生触摸板模式",
-            nativeTouchpadSubtitle = "使用内核多指触摸板驱动（需新版电脑端，支持三指/捏合手势）",
-            naturalScrollingTitle = "自然滚动",
-            naturalScrollingSubtitle = "双指滑动与内容同向",
-            imeSwitchTitle = "输入法切换键",
-            imeSwitchSubtitle = "",
-            imeSwitchPresetCustom = "自定义",
-            imeSwitchPresetOff = "隐藏",
-            imeSwitchCustomPlaceholder = "例如: ctrl+space",
-            imeSwitchSaveBtn = "保存",
-            imeSwitchQuickChip = { label -> label },
-            imeSwitchQuickMenuSettings = "自定义...",
-            snippetsTitle = "常用短语",
-            snippetsPlaceholder = "输入新短语...",
-            snippetsAddBtn = "添加",
-            snippetsDeleteDesc = "删除",
-            showSnippetsTitle = "文本页显示常用短语",
-            showSnippetsSubtitle = "",
-
-            helpEntryTitle = "帮助与关于",
-            helpEntrySubtitle = "",
-            helpDialogTitle = "帮助与关于",
-            helpVersionLicense = { versionName -> "SilentInput v$versionName · GNU GPL-3.0 开源" },
-            helpDaemonVersion = { version -> "电脑端版本: v$version" },
-            helpProjectSummary = "适用于 Linux（Wayland / X11 · GNOME / KDE）的手机远程键盘、触控板与文本输入工具。",
-            helpLinksTitle = "项目地址与反馈",
-            helpRepoLabel = "GitHub 仓库主页",
-            helpReleasesLabel = "Releases 安装包下载",
-            helpIssuesLabel = "Issues 问题反馈",
-            helpCopyAction = "复制",
-            helpCopiedFeedback = "已复制",
-            helpOpenAction = "打开",
-            helpTipsTitle = "使用说明",
-            helpTipsBody = "• 文本发送：长文本建议优先用「终端」或「应用」模式；「直打」适合逐键与短句。\n• 电脑端服务：Linux 电脑需运行 silentinput 服务（见 Releases / README），更新后执行 systemctl --user restart silentinput。\n• 无线配对：局域网支持扫码快速导入主机、密钥与证书指纹，并自动保存至常用主机列表。",
-
-            kbShortcutsTitle = "快捷键",
-            kbImeSwitch = "Shift",
-            kbImeSwitchCustom = { label -> "中/英\n$label" },
-            kbSpace = "空格\nSpace",
-            kbEnter = "回车\nEnter",
-            kbBackspace = "退格\nBackspace",
-            kbCopy = "复制\nCtrl+C",
-            kbPaste = "粘贴\nCtrl+V",
-            kbUndo = "撤销\nCtrl+Z",
-            kbSelectAll = "全选\nCtrl+A",
-            kbScreenshot = "截屏\nPrtSc",
-            kbModifiersPending = { prefix -> "修饰键（待组合: ${prefix}？）" },
-            kbModifiersTitle = "修饰键",
-            kbModifiersTapHint = "点按下方任意键组合发送",
-            kbCollapseMiniFull = "收起迷你全键盘",
-            kbExpandMiniFull = "展开迷你全键盘 (A-Z / 0-9 / F1-F12)",
-            kbMiniTabAlphaNum = "字母 / 数字",
-            kbMiniTabFNav = "F1-F12 / 导航",
-            kbLandscapeBtn = "横屏全键盘",
-            kbLandscapeExitBtn = "退出横屏",
-            kbLandscapeFnToggle = "Fn / 导航",
-            kbLandscapeDisconnectedChip = "未连接 · 设置",
-            kbLandscapeModHint = "长按修饰键锁定",
-            kbNavigationTitle = "方向键",
-
-            tpHoldingLeftBtn = "松开框选",
-            tpDragSelectBtn = "框选拖拽",
-            tpScreenshotBtn = "截屏",
-            tpHoldingHint = "按住左键拖拽中 · 轻点松开",
-            tpDefaultHint = "单指移动 · 轻点左键 · 双击拖拽\n双指滚轮/右键 · 三指滑切工作区/概览",
-            tpNativeHint = "原生触摸板 · 1:1 跟手多指滚动 / 三指切工作区 / 捏合缩放",
-            tpSurfaceStandaloneDefaultHint = "单指移动 · 双击拖拽 · 双指滚轮/右键 · 三指切工作区",
-            tpReleaseLeftBtn = "松开左键",
-            tpLeftBtn = "左键",
-            tpRightBtn = "右键",
-            tpSensitivityLabel = { formatted -> "灵敏度: $formatted" },
-            tpTuning = TrackpadTuningStrings.ZH,
-
-            txtTitle = "文本输入",
-            txtPlaceholder = "在此输入文本...",
-            txtClearInputDesc = "清空输入",
-            txtTargetTerminal = "终端",
-            txtTargetApp = "应用",
-            txtTargetDirect = "直打",
-            txtDirectDesktopHint = "桌面直打：不建议作中英文长文本使用，输入大量中英文内容可能出现问题",
-            txtDirectHeadlessHint = "纯终端(无桌面)直打：仅支持英文、数字与半角符号",
-            txtDirectHeadlessUnsupportedError = "电脑处于无桌面终端环境，不支持直打中文/全角/表情；请删改不支持字符或切换为「终端/应用」模式",
-            txtDirectLargeUnicodeWarning = { count -> "已包含 $count 个非 ASCII 字符；直打不建议作中英文长文本使用，输入大量内容可能出现问题，建议切换「终端」或「应用」模式" },
-            txtOptionEnter = "自动回车",
-            txtOptionClear = "清空",
-            txtSendToPc = "发送到电脑",
-            txtUndoBtn = "撤销",
-            txtAddSnippetChip = "+ 短语",
-            txtCursorEditTitle = "编辑与光标",
-            txtCursorBackspace = "退格",
-            txtCursorEnter = "⏎",
-            txtInlineTrackpadHint = "单指移动 · 双指滚动 · 轻点左键",
-            txtInlineNativeTrackpadHint = "原生触摸板 · 1:1 多指手势 · 轻点左键",
-            txtTextTooLongError = { limit -> "文本过长 (已超出 $limit 字上限)" },
-            txtQueueBusyToast = "电脑输入队列已满，请稍后再试",
-            quickEdit = QuickEditStrings.ZH
-        )
-
-        val EN = AppStrings(
-            settings = "Settings",
-            tabKeyboard = "Keyboard",
-            tabTrackpad = "Trackpad",
-            tabText = "Text",
-            bannerBtDisconnected = "Bluetooth disconnected. Tap to open Settings.",
-            bannerLanDisconnected = "LAN disconnected. Tap to open Settings.",
-            bannerUsbDisconnected = "USB disconnected. Tap to open Settings.",
-            bannerSettingsAction = "Settings >",
-            done = "Done",
-
-            statusFallbackPcName = "PC",
-            statusBtPrefix = "Bluetooth",
-            statusBtConnectedTo = { deviceName, latText -> "Bluetooth: Connected to $deviceName$latText" },
-            statusBtConnecting = "Bluetooth: Connecting...",
-            statusBtDisconnected = "Bluetooth: Disconnected",
-            statusLanPrefix = "LAN",
-            statusUsbPrefix = "USB",
-            statusPlaintextShortTag = " (Plaintext)",
-            statusNetConnected = { prefix, latText, encTag -> "$prefix: Connected$latText$encTag" },
-            statusVerifyingKey = { prefix -> "$prefix: Verifying key..." },
-            statusConnecting = { prefix -> "$prefix: Connecting..." },
-            statusReconnecting = { prefix -> "$prefix: Reconnecting..." },
-            statusDisconnected = { prefix -> "$prefix: Disconnected" },
-            statusDialogTlsTag = " [TLS]",
-            statusDialogPlaintextTag = " [Plaintext]",
-            statusDialogConnected = { latStr, encStr -> "Status: Connected$latStr$encStr" },
-            statusDialogVerifyingKey = "Status: Verifying key...",
-            statusDialogVerifyingPairingKey = "Status: Verifying pairing key...",
-            statusDialogConnecting = "Status: Connecting...",
-            statusDialogError = { err -> "Status: $err" },
-            statusDialogReconnecting = "Status: Reconnecting...",
-            statusDialogDisconnected = "Status: Disconnected",
-            statusHighLatencyTag = { latencyMs -> " (${latencyMs}ms high latency)" },
-
-            netErrEmptyIp = "Please enter PC IP address",
-            netErrInvalidIp = "Invalid host address. Please check IP input.",
-            lanErrLoopbackNotAllowed = "Loopback address 127.0.0.1 is not allowed in LAN mode, please use USB mode",
-            netErrEmptyToken = "Please enter pairing key",
-            netErrInvalidTokenFormat = "Invalid pairing key: must be a 46-char si_ key or scanned via QR",
-            netErrTlsInitFailed = { detail -> "TLS initialization failed: ${detail ?: "Unknown error"}" },
-            netErrTooManyAttempts = "Too many wrong pairing key attempts. Try again later.",
-            netErrWrongToken = "Incorrect pairing key",
-            netErrInvalidOrUnauth = "Invalid or unauthenticated pairing key",
-            netErrTofuMismatch = "PC certificate fingerprint changed; connection blocked",
-            netErrTlsHandshakeFailed = "TLS handshake failed (TLS disabled on PC or invalid certificate)",
-            netErrCleartextBlocked = "Cleartext traffic blocked by OS",
-            netErrConnectFailedHost = "Unable to connect to PC (check IP, port, and daemon)",
-            netErrTimeout = "Connection timed out (check LAN connection)",
-            netErrGenericFailed = "Connection failed",
-            netErrReconnectExhausted = "Auto-reconnect stopped. Check network and reconnect manually.",
-            netErrOpenFailed = { detail -> "Failed to open connection: ${detail ?: "Unknown error"}" },
-
-            btStatusDisconnected = "Disconnected",
-            btStatusConnecting = { deviceName -> "Connecting to $deviceName..." },
-            btStatusConnected = { deviceName -> "Connected to $deviceName" },
-            btStatusConnectFailed = "Connection failed. Ensure PC daemon is running and device is paired.",
-            btStatusAuthFailed = { msg -> "Authentication failed: ${msg?.takeIf { it.isNotBlank() } ?: "Wrong key"}" },
-            btStatusConnectionLost = "Connection lost",
-
-            settingsTabUsb = "USB",
-            settingsTabLan = "LAN",
-            settingsTabBluetooth = "Bluetooth",
-            usbProtocolTls = "Protocol: TLS (WSS) · Must match PC (toggle in LAN tab)",
-            usbProtocolPlaintext = "Protocol: Plaintext WS · Must match PC (toggle in LAN tab)",
-            lanIpLabel = "PC IP",
-            lanIpPlaceholder = "e.g. 192.168.1.10",
-            lanTokenLabel = "Pairing Key",
-            lanTokenPlaceholder = "46-char si_ key, or scan QR",
-            lanTokenShowDesc = "Show pairing key",
-            lanTokenHideDesc = "Hide pairing key",
-            lanTlsTitle = "TLS Encryption (WSS)",
-            lanTlsSubtitleOn = "Encrypted WSS (must match PC setting)",
-            lanTlsSubtitleOff = "Plaintext WS (TLS must be off on PC)",
-            certMismatchTitle = { host -> "Certificate fingerprint changed for $host" },
-            certMismatchDetails = { savedFp, newFp -> "Saved: $savedFp\nNew cert: $newFp" },
-            certTrustAndReconnect = "Trust New Certificate & Reconnect",
-            certPinnedFingerprintLabel = { fp -> "Pinned cert: $fp" },
-            certResetPinnedBtn = "Reset Trust",
-            btnConnecting = "Connecting...",
-            btnVerifyingKey = "Verifying key...",
-            btnDisconnect = "Disconnect",
-            btnStopReconnect = "Stop Reconnecting",
-            btnConnect = "Connect",
-            btnCancel = "Cancel",
-            btnSave = "Save",
-            lanQrScanBtn = "Scan QR",
-            lanQrScanTitle = "Scan PC QR Code",
-            lanQrScanHint = "Open QR Pair in the PC control center or run silentinput qr",
-            lanQrInvalidErr = "Invalid QR code or unsupported key format. Regenerate from the latest PC app.",
-            lanQrNoIpErr = "QR code does not contain a LAN IP address",
-            lanQrCameraDenied = "Camera permission denied. Enable it in system settings to scan QR codes.",
-            lanQrCameraError = "Unable to start camera preview",
-            lanQrProbingIp = "Checking reachable LAN IPs...",
-            lanQrPickIpTitle = { hostName -> "Choose IP for $hostName" },
-            lanQrPickIpHint = "Multiple interfaces detected. Pick the address reachable from this phone:",
-            lanQrReachableTag = "Reachable",
-            lanQrPairedToast = { name, endpoint -> "Saved host $name ($endpoint)" },
-            lanSavedHostsTitle = "Saved Hosts",
-            lanSavedHostActiveTag = "Active",
-            lanSavedHostNeedsKeyTag = "Key needed",
-            lanSavedHostRenameTitle = "Rename Host",
-            lanSavedHostNameLabel = "Host label",
-            lanSavedHostRenameDesc = "Rename",
-            lanSavedHostDeleteDesc = "Delete",
-            lanSavedHostStarAddDesc = "Pin host",
-            lanSavedHostStarRemoveDesc = "Unpin host",
-            lanSavedHostNeedsKeyToast = "Legacy key removed. Scan QR or enter a new key.",
-            btSystemTitle = "System Bluetooth",
-            btSystemNoPermission = "Bluetooth permission required · Tap switch or button below",
-            btSystemOnCount = { count -> "On · $count paired device(s)" },
-            btSystemOff = "Off · Please turn on Bluetooth",
-            btRefreshContentDesc = "Refresh Bluetooth status",
-            btPermissionCardBody = "Bluetooth permission is required to communicate with your PC",
-            btGrantPermissionBtn = "Grant Bluetooth Permission",
-            btDisabledHint = "System Bluetooth is off. Use the switch above to turn it on and refresh.",
-            btConnectedToLabel = { name, latStr -> "Status: Connected to $name$latStr" },
-            btDisconnectBtn = "Disconnect",
-            btConnectingFallback = "Connecting...",
-            btFavoriteDevicesTitle = "Favorite Devices",
-            btFavoriteTip = "Tap ☆ to pin",
-            btPairedDevicesTitle = { count -> "Paired Devices ($count)" },
-            btPairedEmptySummary = "No paired devices",
-            btPairedNonEmptySummary = "Expand to connect or star ☆ favorites",
-            btPairedEmptyBody = "No paired devices found.\nPair with your PC in system Bluetooth settings first, then tap refresh above.",
-            btStarRemoveDesc = "Remove from favorites",
-            btStarAddDesc = "Add to favorites",
-            btLastUsedBadge = "(Last used)",
-            btComputerDevice = { address -> "Computer ($address)" },
-            btRowConnecting = "Connecting",
-            btRowConnect = "Connect",
-            collapseDesc = "Collapse",
-            expandDesc = "Expand",
-
-            moreSettingsTitle = "More Settings",
-            moreSettingsSummary = { silentOn, darkOn, langLabel, snippetCount ->
-                "Silent ${if (silentOn) "On" else "Off"} · ${if (darkOn) "Dark" else "Light"} · $langLabel · Snippets $snippetCount"
-            },
-            languageSettingTitle = "语言 / Language",
-            languageOptionSystem = "跟随系统 / System",
-            languageOptionZh = "简体中文",
-            languageOptionEn = "English",
-            languageShortSystem = "Auto",
-            languageShortZh = "中文",
-            languageShortEn = "EN",
-            silentModeTitle = "Silent Mode",
-            silentModeSubtitle = "No haptics",
-            darkModeTitle = "Dark Mode",
-            darkModeSubtitle = "",
-            inlineTrackpadTitle = "Inline Trackpad in Text Tab",
-            inlineTrackpadSubtitle = "",
-            nativeTouchpadTitle = "Native Touchpad Mode",
-            nativeTouchpadSubtitle = "Kernel multi-touch touchpad driver (3-finger gestures & pinch zoom)",
-            naturalScrollingTitle = "Natural Scrolling",
-            naturalScrollingSubtitle = "Content follows two-finger swipe direction",
-            imeSwitchTitle = "IME Switch Shortcut",
-            imeSwitchSubtitle = "",
-            imeSwitchPresetCustom = "Custom",
-            imeSwitchPresetOff = "Hidden",
-            imeSwitchCustomPlaceholder = "e.g. ctrl+space",
-            imeSwitchSaveBtn = "Save",
-            imeSwitchQuickChip = { label -> "IME · $label" },
-            imeSwitchQuickMenuSettings = "Custom...",
-            snippetsTitle = "Quick Snippets",
-            snippetsPlaceholder = "Enter new snippet...",
-            snippetsAddBtn = "Add",
-            snippetsDeleteDesc = "Delete",
-            showSnippetsTitle = "Show Snippets in Text Tab",
-            showSnippetsSubtitle = "",
-
-            helpEntryTitle = "Help & About",
-            helpEntrySubtitle = "",
-            helpDialogTitle = "Help & About",
-            helpVersionLicense = { versionName -> "SilentInput v$versionName · GNU GPL-3.0" },
-            helpDaemonVersion = { version -> "PC Daemon: v$version" },
-            helpProjectSummary = "Remote keyboard, trackpad & text input companion for Linux (Wayland / X11).",
-            helpLinksTitle = "Project Links",
-            helpRepoLabel = "GitHub Repository",
-            helpReleasesLabel = "Releases & Downloads",
-            helpIssuesLabel = "Report an Issue",
-            helpCopyAction = "Copy",
-            helpCopiedFeedback = "Copied",
-            helpOpenAction = "Open",
-            helpTipsTitle = "Quick Tips",
-            helpTipsBody = "• Text mode: Use Terminal or App for long text; Direct works best for short strings.\n• PC daemon: Run silentinput on Linux (see Releases / README) and restart via systemctl --user restart silentinput after updates.\n• Pairing: Scan the PC QR code under LAN settings to save host, key, and TLS fingerprint.",
-
-            kbShortcutsTitle = "Shortcuts",
-            kbImeSwitch = "Shift",
-            kbImeSwitchCustom = { label -> "IME\n$label" },
-            kbSpace = "Space",
-            kbEnter = "Enter",
-            kbBackspace = "Back-\nspace",
-            kbCopy = "Copy\nCtrl+C",
-            kbPaste = "Paste\nCtrl+V",
-            kbUndo = "Undo\nCtrl+Z",
-            kbSelectAll = "Select All\nCtrl+A",
-            kbScreenshot = "Shot\nPrtSc",
-            kbModifiersPending = { prefix -> "Modifiers (Pending: ${prefix}?)" },
-            kbModifiersTitle = "Modifiers",
-            kbModifiersTapHint = "Tap any key below to combine",
-            kbCollapseMiniFull = "Collapse Mini Full Keyboard",
-            kbExpandMiniFull = "Expand Mini Full Keyboard (A-Z / 0-9 / F1-F12)",
-            kbMiniTabAlphaNum = "Letters / Numbers",
-            kbMiniTabFNav = "F1-F12 / Navigation",
-            kbLandscapeBtn = "Landscape",
-            kbLandscapeExitBtn = "Exit Landscape",
-            kbLandscapeFnToggle = "Fn / Nav",
-            kbLandscapeDisconnectedChip = "Offline · Settings",
-            kbLandscapeModHint = "Hold mod to lock",
-            kbNavigationTitle = "Arrow Keys",
-
-            tpHoldingLeftBtn = "Release Drag",
-            tpDragSelectBtn = "Drag Select",
-            tpScreenshotBtn = "PrtSc",
-            tpHoldingHint = "Holding left button · Tap to release",
-            tpDefaultHint = "1-finger move/tap · Double-tap drag\n2-finger scroll/right · 3-finger swipe workspace/overview",
-            tpNativeHint = "Native Touchpad · 1:1 gestures / 3-finger workspace / pinch zoom",
-            tpSurfaceStandaloneDefaultHint = "1-finger move · Double-tap drag · 2-finger scroll/right · 3-finger workspace",
-            tpReleaseLeftBtn = "Release Left",
-            tpLeftBtn = "Left Click",
-            tpRightBtn = "Right Click",
-            tpSensitivityLabel = { formatted -> "Sensitivity: $formatted" },
-            tpTuning = TrackpadTuningStrings.EN,
-
-            txtTitle = "Text Input",
-            txtPlaceholder = "Enter text here...",
-            txtClearInputDesc = "Clear input",
-            txtTargetTerminal = "Terminal",
-            txtTargetApp = "App",
-            txtTargetDirect = "Direct",
-            txtDirectDesktopHint = "Desktop direct: Not recommended for long Chinese/English text; large amounts of content may cause issues.",
-            txtDirectHeadlessHint = "Headless TTY direct: ASCII letters, digits & symbols only",
-            txtDirectHeadlessUnsupportedError = "PC is in headless TTY mode (no Unicode direct typing). Remove unsupported chars or switch to Terminal/App.",
-            txtDirectLargeUnicodeWarning = { count -> "Contains $count non-ASCII chars; direct mode is not recommended for long text and may cause issues — switch to Terminal or App mode." },
-            txtOptionEnter = "Auto Enter",
-            txtOptionClear = "Clear",
-            txtSendToPc = "Send to PC",
-            txtUndoBtn = "Undo",
-            txtAddSnippetChip = "+ Snippet",
-            txtCursorEditTitle = "Edit & Cursor",
-            txtCursorBackspace = "Bksp",
-            txtCursorEnter = "⏎",
-            txtInlineTrackpadHint = "1-finger move · 2-finger scroll · Tap left-click",
-            txtInlineNativeTrackpadHint = "Native Touchpad · 1:1 multi-touch gestures",
-            txtTextTooLongError = { limit -> "Text too long (exceeds $limit characters limit)" },
-            txtQueueBusyToast = "PC input queue is busy, please slow down",
-            quickEdit = QuickEditStrings.EN
-        )
-
-        fun forResolved(language: ResolvedLanguage): AppStrings {
-            return when (language) {
-                ResolvedLanguage.ZH -> ZH
-                ResolvedLanguage.EN -> EN
+        fun forResolved(language: ResolvedLanguage, context: Context? = null): AppStrings {
+            if (context != null) {
+                val localizedConfig = Configuration(context.resources.configuration).apply {
+                    setLocale(language.javaLocale)
+                }
+                val localizedContext = context.createConfigurationContext(localizedConfig)
+                return KeyBackedAppStrings(ResourceStringResolver(localizedContext))
+            }
+            return jvmCache.getOrPut(language) {
+                KeyBackedAppStrings(XmlStringResolver(language))
             }
         }
 
         fun forLanguage(
             language: AppLanguage,
-            systemLocale: Locale = Locale.getDefault()
+            systemLocale: Locale = Locale.getDefault(),
+            context: Context? = null
         ): AppStrings {
-            return forResolved(AppLocaleResolver.resolve(language, systemLocale))
+            return forResolved(AppLocaleResolver.resolve(language, systemLocale), context)
         }
     }
 }

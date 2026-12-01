@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use silentinput_core::config::{load_config, SilentInputConfig};
+use silentinput_core::config::{load_config, load_config_without_rotation, SilentInputConfig};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
@@ -18,8 +18,10 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, MatchRule, MessageStream};
 
 use crate::auth_limiter::AuthRateLimiter;
+use crate::control_server::{format_bluetooth_peer, ConnectionRegistry};
 use crate::input::{InputController, MouseHoldGuard};
-use crate::protocol::{process_message, SessionContext, MAX_PENDING_PASTE_TASKS};
+use crate::protocol::{message_needs_config_refresh, process_message, PasteCoordinator, SessionContext};
+use crate::touchpad_pacer::TouchpadPacer;
 use crate::ws_server::MAX_WS_FRAME_SIZE;
 
 pub const SPP_UUID: &str = "00001101-0000-1000-8000-00805f9b34fb";
@@ -131,26 +133,28 @@ impl AsyncWrite for AsyncRfcommStream {
 pub struct BtServerDeps {
     pub auth_limiter: Arc<AuthRateLimiter>,
     pub input: Arc<dyn InputController>,
-    pub paste_lock: Arc<tokio::sync::Mutex<()>>,
-    pub paste_semaphore: Arc<tokio::sync::Semaphore>,
+    pub paste_coordinator: Arc<PasteCoordinator>,
     pub next_conn_id: Arc<AtomicU64>,
     pub idle_timeout: Duration,
+    pub conn_registry: Arc<ConnectionRegistry>,
+    pub touchpad_pacer: Option<Arc<TouchpadPacer>>,
 }
 
 impl BtServerDeps {
     pub fn new(
         auth_limiter: Arc<AuthRateLimiter>,
         input: Arc<dyn InputController>,
-        paste_lock: Arc<tokio::sync::Mutex<()>>,
+        paste_coordinator: Arc<PasteCoordinator>,
         next_conn_id: Arc<AtomicU64>,
     ) -> Self {
         Self {
             auth_limiter,
             input,
-            paste_lock,
-            paste_semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_PENDING_PASTE_TASKS)),
+            paste_coordinator,
             next_conn_id,
             idle_timeout: Duration::from_secs(BT_IDLE_TIMEOUT_SECS),
+            conn_registry: ConnectionRegistry::new(),
+            touchpad_pacer: None,
         }
     }
 }
@@ -185,7 +189,8 @@ pub async fn handle_bt_stream<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let config = match config_override {
+    let refresh_config = config_override.is_none();
+    let mut config = match config_override {
         Some(cfg) => cfg,
         None => match tokio::task::spawn_blocking(load_config).await {
             Ok(cfg) => cfg,
@@ -195,27 +200,62 @@ pub async fn handle_bt_stream<S>(
 
     let conn_id = deps.next_conn_id.fetch_add(1, Ordering::Relaxed);
     let _mouse_guard = MouseHoldGuard::new(Arc::clone(&deps.input), conn_id);
-
-    println!("[SilentInput] Bluetooth client connected: {peer_name}");
     // Bluetooth connections are authenticated via BlueZ OS-level device pairing check
     let mut authenticated = true;
+    let (_conn_track_guard, mut disconnect_rx) = deps.conn_registry.register(
+        conn_id,
+        "bluetooth",
+        format_bluetooth_peer(&peer_name),
+        authenticated,
+    );
+
+    println!("[SilentInput] Bluetooth client connected: {peer_name}");
 
     let (read_half, mut write_half) = tokio::io::split(stream);
     let mut reader = BufReader::with_capacity(64 * 1024, read_half);
     let mut raw_buf = Vec::with_capacity(4096);
 
     loop {
-        let read_res = tokio::time::timeout(
-            deps.idle_timeout,
-            read_bounded_line(&mut reader, &mut raw_buf, MAX_WS_FRAME_SIZE),
-        )
-        .await;
+        if *disconnect_rx.borrow() {
+            println!("[SilentInput] Disconnected Bluetooth {peer_name} by local control");
+            let _ = write_half
+                .write_all(b"{\"type\":\"kicked\",\"reason\":\"disconnected_by_host\"}\n")
+                .await;
+            let _ = write_half.flush().await;
+            break;
+        }
+        let read_res = tokio::select! {
+            _ = async {
+                while !*disconnect_rx.borrow() {
+                    if disconnect_rx.changed().await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                }
+            } => {
+                println!("[SilentInput] Disconnected Bluetooth {peer_name} by local control");
+                let _ = write_half
+                    .write_all(b"{\"type\":\"kicked\",\"reason\":\"disconnected_by_host\"}\n")
+                    .await;
+                let _ = write_half.flush().await;
+                break;
+            }
+            res = tokio::time::timeout(
+                deps.idle_timeout,
+                read_bounded_line(&mut reader, &mut raw_buf, MAX_WS_FRAME_SIZE),
+            ) => res
+        };
         match read_res {
             Ok(Ok(None)) => break,
             Ok(Ok(Some(line))) => {
                 let msg_str = line.trim();
                 if msg_str.is_empty() {
                     continue;
+                }
+                if refresh_config && message_needs_config_refresh(msg_str) {
+                    if let Ok(fresh) = tokio::task::spawn_blocking(load_config_without_rotation).await {
+                        config.allow_clipboard_read = fresh.allow_clipboard_read;
+                        config.restore_clipboard = fresh.restore_clipboard;
+                    }
                 }
                 let outcome = process_message(
                     msg_str,
@@ -226,10 +266,10 @@ pub async fn handle_bt_stream<S>(
                         conn_id,
                         auth_limiter: &deps.auth_limiter,
                         input: Arc::clone(&deps.input),
-                        paste_lock: Arc::clone(&deps.paste_lock),
-                        paste_semaphore: Arc::clone(&deps.paste_semaphore),
+                        paste_coordinator: Arc::clone(&deps.paste_coordinator),
                         udp_registry: None,
                         udp_session_id: None,
+                        touchpad_pacer: deps.touchpad_pacer.as_deref(),
                     },
                 )
                 .await;
@@ -587,94 +627,26 @@ async fn run_dbus_lifecycle_watchers(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, HashSet};
     use std::sync::atomic::AtomicU64;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
-    use evdev::{EventType, InputEvent, Key};
+    use evdev::{EventType, Key};
     use serde_json::Value;
     use silentinput_core::config::SilentInputConfig;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     use super::{handle_bt_stream, read_bounded_line, BtServerDeps};
     use crate::auth_limiter::AuthRateLimiter;
-    use crate::input::{BoxFuture, InputController};
-
-    #[derive(Default)]
-    struct MockBtInput {
-        events: Mutex<Vec<Vec<(u16, u16, i32)>>>,
-        held: Mutex<HashMap<u16, HashSet<u64>>>,
-    }
-
-    impl InputController for MockBtInput {
-        fn ensure_ready(&self, _log_failure: bool) -> bool {
-            true
-        }
-        fn has_uinput_device(&self) -> bool {
-            true
-        }
-        fn is_graphical_session(&self) -> bool {
-            true
-        }
-        fn emit_key_combination<'a>(&'a self, _combo: &'a str) -> BoxFuture<'a, ()> {
-            Box::pin(async {})
-        }
-        fn type_text<'a>(&'a self, _text: &'a str) -> BoxFuture<'a, bool> {
-            Box::pin(async { true })
-        }
-        fn copy_clipboard<'a>(&'a self, _text: &'a str) -> BoxFuture<'a, bool> {
-            Box::pin(async { true })
-        }
-        fn emit_uinput_events(&self, events: &[InputEvent]) -> bool {
-            let tuples = events
-                .iter()
-                .map(|ev| (ev.event_type().0, ev.code(), ev.value()))
-                .collect();
-            self.events.lock().unwrap().push(tuples);
-            true
-        }
-        fn track_mouse_button(&self, btn_code: u16, pressed: bool, conn_id: u64) {
-            let mut held = self.held.lock().unwrap();
-            if pressed {
-                held.entry(btn_code).or_default().insert(conn_id);
-            } else if let Some(set) = held.get_mut(&btn_code) {
-                set.remove(&conn_id);
-                if set.is_empty() {
-                    held.remove(&btn_code);
-                }
-            }
-        }
-        fn release_connection_buttons(&self, conn_id: u64) {
-            let mut to_release = Vec::new();
-            {
-                let mut held = self.held.lock().unwrap();
-                let keys: Vec<u16> = held.keys().copied().collect();
-                for code in keys {
-                    if let Some(set) = held.get_mut(&code) {
-                        if set.remove(&conn_id) && set.is_empty() {
-                            held.remove(&code);
-                            to_release.push(code);
-                        }
-                    }
-                }
-            }
-            if !to_release.is_empty() {
-                let evs: Vec<InputEvent> = to_release
-                    .into_iter()
-                    .map(|c| InputEvent::new(EventType::KEY, c, 0))
-                    .collect();
-                self.emit_uinput_events(&evs);
-            }
-        }
-    }
+    use crate::input::InputController;
+    use crate::test_support::MockInputController;
 
     #[tokio::test]
     async fn handle_bt_stream_processes_frames_and_releases_held_button_on_eof() {
-        let input = Arc::new(MockBtInput::default());
+        let input = MockInputController::new();
         let deps = BtServerDeps::new(
             Arc::new(AuthRateLimiter::new()),
             Arc::clone(&input) as Arc<dyn InputController>,
-            Arc::new(tokio::sync::Mutex::new(())),
+            crate::protocol::PasteCoordinator::new(),
             Arc::new(AtomicU64::new(1)),
         );
         let cfg = SilentInputConfig::default();
@@ -719,7 +691,7 @@ mod tests {
         srv_task.await.unwrap();
 
         assert!(input.held.lock().unwrap().is_empty());
-        let evs = input.events.lock().unwrap();
+        let evs = input.uinput_events.lock().unwrap();
         assert_eq!(evs.len(), 2);
         assert_eq!(evs[0], vec![(EventType::KEY.0, Key::BTN_LEFT.code(), 1)]);
         assert_eq!(evs[1], vec![(EventType::KEY.0, Key::BTN_LEFT.code(), 0)]);

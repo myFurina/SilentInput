@@ -2,6 +2,8 @@ use std::net::IpAddr;
 
 use ipnet::IpNet;
 
+use crate::i18n::{Locale, LocalizedText};
+
 use crate::config::SilentInputConfig;
 
 /// Canonicalize IPv4-mapped IPv6 addresses (`::ffff:192.168.1.50` -> `192.168.1.50`).
@@ -72,10 +74,17 @@ pub fn is_ip_allowed(client_ip: &str, config: &SilentInputConfig) -> bool {
     if is_localhost_ip(trimmed) {
         return true;
     }
+    if config
+        .blacklist
+        .iter()
+        .any(|pat| match_ip_pattern(trimmed, pat))
+    {
+        return false;
+    }
 
     match config.access_control_mode.as_str() {
         "localhost_only" => false,
-        "all" => true,
+        "all" | "blacklist" => true,
         "whitelist" => {
             if config.whitelist.is_empty() {
                 return false;
@@ -85,12 +94,46 @@ pub fn is_ip_allowed(client_ip: &str, config: &SilentInputConfig) -> bool {
                 .iter()
                 .any(|pat| match_ip_pattern(trimmed, pat))
         }
-        "blacklist" => !config
-            .blacklist
-            .iter()
-            .any(|pat| match_ip_pattern(trimmed, pat)),
         _ => true,
     }
+}
+
+/// Add a canonicalized IP or pattern to permanent blacklist, returning `Ok(true)` if inserted,
+/// `Ok(false)` if already present, or `Err(reason)` if empty/localhost/invalid.
+pub fn add_permanent_blacklist_ip(
+    blacklist: &mut Vec<String>,
+    raw_ip: &str,
+) -> Result<bool, &'static str> {
+    let normalized = normalize_ip_str(raw_ip);
+    if normalized.is_empty() {
+        return Err("IP cannot be empty");
+    }
+    if is_localhost_ip(&normalized) {
+        return Err("Cannot block localhost USB interface");
+    }
+    validate_ip_pattern(&normalized)?;
+    if blacklist
+        .iter()
+        .any(|existing| normalize_ip_str(existing) == normalized)
+    {
+        return Ok(false);
+    }
+    blacklist.push(normalized);
+    Ok(true)
+}
+
+/// Remove an IP or pattern from permanent blacklist. Returns `true` if any entry was removed.
+pub fn remove_permanent_blacklist_ip(blacklist: &mut Vec<String>, raw_ip: &str) -> bool {
+    let trimmed = raw_ip.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let normalized = normalize_ip_str(trimmed);
+    let before = blacklist.len();
+    blacklist.retain(|existing| {
+        existing.trim() != trimmed && normalize_ip_str(existing) != normalized
+    });
+    blacklist.len() != before
 }
 
 pub fn get_bind_addresses(config: &SilentInputConfig) -> Vec<String> {
@@ -101,12 +144,31 @@ pub fn get_bind_addresses(config: &SilentInputConfig) -> Vec<String> {
     }
 }
 
+const ERR_RULE_EMPTY: LocalizedText = LocalizedText::new(
+    "规则不能为空",
+    "規則不能為空",
+    "Rule cannot be empty",
+    "Reguła nie może być pusta",
+);
+const ERR_INVALID_CIDR: LocalizedText = LocalizedText::new(
+    "无效的 CIDR 子网格式 (如 172.16.0.0/12)",
+    "無效的 CIDR 子網格式 (如 172.16.0.0/12)",
+    "Invalid CIDR subnet format (e.g. 172.16.0.0/12)",
+    "Nieprawidłowy format podsieci CIDR (np. 172.16.0.0/12)",
+);
+const ERR_INVALID_IP_FORMAT: LocalizedText = LocalizedText::new(
+    "无效的 IP/网段格式 (支持单个IP、192.168.* 通配符或 CIDR 如 172.16.0.0/12)",
+    "無效的 IP/網段格式 (支援單一 IP、192.168.* 萬用字元或 CIDR 如 172.16.0.0/12)",
+    "Invalid IP/subnet format (single IP, 192.168.* wildcard, or CIDR like 172.16.0.0/12)",
+    "Nieprawidłowy format IP/podsieci (pojedyncze IP, maska 192.168.* lub CIDR np. 172.16.0.0/12)",
+);
+
 /// Validate a single IP rule pattern entered by the user.
 /// Returns Ok(()) if the pattern is recognized, or Err(reason) if malformed.
-pub fn validate_ip_pattern(pattern: &str) -> Result<(), &'static str> {
+pub fn validate_ip_pattern_text(pattern: &str) -> Result<(), &'static LocalizedText> {
     let p = pattern.trim();
     if p.is_empty() {
-        return Err("规则不能为空");
+        return Err(&ERR_RULE_EMPTY);
     }
     if matches!(p, "*" | "all" | "0.0.0.0/0") {
         return Ok(());
@@ -120,7 +182,7 @@ pub fn validate_ip_pattern(pattern: &str) -> Result<(), &'static str> {
         return if p.parse::<IpNet>().is_ok() {
             Ok(())
         } else {
-            Err("无效的 CIDR 子网格式 (如 172.16.0.0/12)")
+            Err(&ERR_INVALID_CIDR)
         };
     }
     // Wildcard pattern (e.g. 192.168.*, 10.*, 10.17.*)
@@ -150,11 +212,15 @@ pub fn validate_ip_pattern(pattern: &str) -> Result<(), &'static str> {
         }
     }
 
-    Err("无效的 IP/网段格式 (支持单个IP、192.168.* 通配符或 CIDR 如 172.16.0.0/12)")
+    Err(&ERR_INVALID_IP_FORMAT)
 }
 
-/// Check a list of IP rules and return a list of (invalid_item, reason).
-pub fn find_invalid_ip_patterns(items: &[String]) -> Vec<(String, &'static str)> {
+pub fn validate_ip_pattern(pattern: &str) -> Result<(), &'static str> {
+    validate_ip_pattern_text(pattern).map_err(|t| t.zh_hans)
+}
+
+/// Check a list of IP rules and return a list of (invalid_item, reason) localized for `locale`.
+pub fn find_invalid_ip_patterns_for(items: &[String], locale: Locale) -> Vec<(String, &'static str)> {
     items
         .iter()
         .filter_map(|s| {
@@ -162,8 +228,14 @@ pub fn find_invalid_ip_patterns(items: &[String]) -> Vec<(String, &'static str)>
             if trimmed.is_empty() {
                 None
             } else {
-                validate_ip_pattern(trimmed).err().map(|err| (trimmed.to_string(), err))
+                validate_ip_pattern_text(trimmed)
+                    .err()
+                    .map(|err| (trimmed.to_string(), err.get(locale)))
             }
         })
         .collect()
+}
+
+pub fn find_invalid_ip_patterns(items: &[String]) -> Vec<(String, &'static str)> {
+    find_invalid_ip_patterns_for(items, Locale::ZhHans)
 }

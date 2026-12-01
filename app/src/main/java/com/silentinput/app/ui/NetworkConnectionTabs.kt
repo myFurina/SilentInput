@@ -64,7 +64,8 @@ internal fun UsbConnectionTab(
             connError = connError,
             latencyMs = latencyMs,
             isUsbConnecting = isUsbConnecting,
-            language = resolvedLanguage
+            language = resolvedLanguage,
+            strings = strings
         )
         val statusColor by animateColorAsState(
             targetValue = statusToneColor(statusDisplay.tone),
@@ -246,7 +247,8 @@ internal fun LanConnectionTab(
             latencyMs = latencyMs,
             isLanConnecting = isLanConnecting,
             isUdpMouseActive = isUdpMouseActive,
-            language = resolvedLanguage
+            language = resolvedLanguage,
+            strings = strings
         )
         val lanStatusColor by animateColorAsState(
             targetValue = statusToneColor(statusDisplay.tone),

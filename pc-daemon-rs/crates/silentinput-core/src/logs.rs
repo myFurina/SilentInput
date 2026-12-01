@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 
+use crate::i18n::{ltxt, Locale};
 use crate::paths::{SilentInputPaths, SYSTEMD_SERVICE_NAME};
 use crate::process::has_active_systemd_at;
 
@@ -81,21 +82,21 @@ pub fn select_log_source() -> LogSource {
 }
 
 /// Read up to the trailing 32 KiB of `log_path` and return the last `max_lines` lines.
-pub fn read_log_tail_from_file(log_path: &Path, is_zh: bool, max_lines: usize) -> String {
+pub fn read_log_tail_from_file(log_path: &Path, locale: Locale, max_lines: usize) -> String {
     if !log_path.exists() {
-        return if is_zh {
-            "暂无日志".to_string()
-        } else {
-            "No logs yet".to_string()
-        };
+        return ltxt("暂无日志", "暫無日誌", "No logs yet", "Brak dzienników")
+            .get(locale)
+            .to_string();
     }
 
     let Ok(mut file) = File::open(log_path) else {
-        return if is_zh {
-            format!("读取日志失败: {}", log_path.display())
-        } else {
-            format!("Failed to open log file: {}", log_path.display())
-        };
+        return ltxt(
+            "读取日志失败: {0}",
+            "讀取日誌失敗: {0}",
+            "Failed to open log file: {0}",
+            "Nie udało się otworzyć pliku dziennika: {0}",
+        )
+        .fmt1(locale, &log_path.display());
     };
 
     const TAIL_BYTES: u64 = 32 * 1024;
@@ -108,28 +109,28 @@ pub fn read_log_tail_from_file(log_path: &Path, is_zh: bool, max_lines: usize) -
 
     let mut raw = Vec::new();
     if let Err(err) = file.read_to_end(&mut raw) {
-        return if is_zh {
-            format!("读取日志失败: {err}")
-        } else {
-            format!("Failed to read logs: {err}")
-        };
+        return ltxt(
+            "读取日志失败: {0}",
+            "讀取日誌失敗: {0}",
+            "Failed to read logs: {0}",
+            "Nie udało się odczytać dzienników: {0}",
+        )
+        .fmt1(locale, &err);
     }
 
     let text = String::from_utf8_lossy(&raw);
     let lines: Vec<&str> = text.lines().collect();
     if lines.is_empty() {
-        return if is_zh {
-            "日志为空".to_string()
-        } else {
-            "Log is empty".to_string()
-        };
+        return ltxt("日志为空", "日誌為空", "Log is empty", "Dziennik jest pusty")
+            .get(locale)
+            .to_string();
     }
     let start = lines.len().saturating_sub(max_lines);
     lines[start..].join("\n")
 }
 
 /// Read the latest `max_lines` log lines from journald or `silentinput.log` for `paths`.
-pub fn read_log_tail_at(paths: &SilentInputPaths, is_zh: bool, max_lines: usize) -> String {
+pub fn read_log_tail_at(paths: &SilentInputPaths, locale: Locale, max_lines: usize) -> String {
     match select_log_source_at(paths) {
         LogSource::Journald { unit } => {
             if let Ok(out) = Command::new("journalctl")
@@ -151,15 +152,13 @@ pub fn read_log_tail_at(paths: &SilentInputPaths, is_zh: bool, max_lines: usize)
                     if !trimmed.is_empty() {
                         return trimmed.to_string();
                     }
-                    return if is_zh {
-                        "暂无日志".to_string()
-                    } else {
-                        "No logs yet".to_string()
-                    };
+                    return ltxt("暂无日志", "暫無日誌", "No logs yet", "Brak dzienników")
+                        .get(locale)
+                        .to_string();
                 }
             }
-            read_log_tail_from_file(&paths.log_file(), is_zh, max_lines)
+            read_log_tail_from_file(&paths.log_file(), locale, max_lines)
         }
-        LogSource::File(log_path) => read_log_tail_from_file(&log_path, is_zh, max_lines),
+        LogSource::File(log_path) => read_log_tail_from_file(&log_path, locale, max_lines),
     }
 }

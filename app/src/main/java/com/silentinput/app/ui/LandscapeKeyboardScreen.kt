@@ -84,39 +84,19 @@ fun LandscapeKeyboardScreen(
 
     BackHandler(onBack = onExit)
 
-    var ctrlActive by rememberSaveable { mutableStateOf(false) }
-    var altActive by rememberSaveable { mutableStateOf(false) }
-    var shiftActive by rememberSaveable { mutableStateOf(false) }
-    var superActive by rememberSaveable { mutableStateOf(false) }
+    val modifierState = rememberKeyboardModifierState()
+    val dispatcher = rememberKeyboardKeyDispatcher(
+        isHapticEnabled = isHapticEnabled,
+        modifierState = modifierState,
+        onSendKey = onSendKey
+    )
+
     var showFnRow by rememberSaveable { mutableStateOf(false) }
 
-    fun triggerHaptic() {
-        if (isHapticEnabled) {
-            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        }
-    }
-
-    fun clearModifiers() {
-        ctrlActive = false
-        altActive = false
-        shiftActive = false
-        superActive = false
-    }
-
-    fun sendKeyWithModifiers(keyCode: String, clearModifiersAfter: Boolean = true) {
-        triggerHaptic()
-        val combined = ProtocolPayloads.formatKeyWithModifiers(
-            keyName = keyCode,
-            ctrl = ctrlActive,
-            alt = altActive,
-            shift = shiftActive,
-            superKey = superActive
-        )
-        onSendKey(combined)
-        if (clearModifiersAfter) {
-            clearModifiers()
-        }
-    }
+    fun triggerHaptic() = dispatcher.triggerTapHaptic()
+    fun clearModifiers() = modifierState.clearModifiers()
+    fun sendKeyWithModifiers(keyCode: String, clearModifiersAfter: Boolean = true) =
+        dispatcher.sendKey(keyCode, clearModifiersAfter)
 
     fun handleModifierClick(keyCode: String, isActive: Boolean, setActive: (Boolean) -> Unit) {
         if (isActive) {
@@ -128,19 +108,12 @@ fun LandscapeKeyboardScreen(
     }
 
     fun handleModifierLongClick(isActive: Boolean, setActive: (Boolean) -> Unit) {
-        if (isHapticEnabled) {
-            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        }
+        dispatcher.triggerLongPressHaptic()
         setActive(!isActive)
     }
 
-    val hasAnyModifier = ctrlActive || altActive || shiftActive || superActive
-    val modifierPrefix = buildString {
-        if (ctrlActive) append("Ctrl+")
-        if (altActive) append("Alt+")
-        if (shiftActive) append("Shift+")
-        if (superActive) append("Win+")
-    }
+    val hasAnyModifier = modifierState.hasAnyModifier
+    val modifierPrefix = modifierState.modifierPrefixLabel()
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -327,7 +300,7 @@ fun LandscapeKeyboardScreen(
                 val row2Keys = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\")
                 row2Keys.forEach { keyName ->
                     val display = if (keyName.length == 1 && keyName[0].isLetter()) {
-                        if (shiftActive) keyName.uppercase() else keyName
+                        if (modifierState.shiftActive) keyName.uppercase() else keyName
                     } else {
                         keyName
                     }
@@ -355,7 +328,7 @@ fun LandscapeKeyboardScreen(
                 val row3Keys = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'")
                 row3Keys.forEach { keyName ->
                     val display = if (keyName.length == 1 && keyName[0].isLetter()) {
-                        if (shiftActive) keyName.uppercase() else keyName
+                        if (modifierState.shiftActive) keyName.uppercase() else keyName
                     } else {
                         keyName
                     }
@@ -382,19 +355,19 @@ fun LandscapeKeyboardScreen(
             ) {
                 LandscapeModifierKey(
                     label = "Shift",
-                    active = shiftActive,
+                    active = modifierState.shiftActive,
                     weight = 1.9f,
                     onClick = {
-                        handleModifierClick("shift", shiftActive) { shiftActive = it }
+                        handleModifierClick("shift", modifierState.shiftActive) { modifierState.shiftActive = it }
                     },
                     onLongClick = {
-                        handleModifierLongClick(shiftActive) { shiftActive = it }
+                        handleModifierLongClick(modifierState.shiftActive) { modifierState.shiftActive = it }
                     }
                 )
                 val row4Keys = listOf("z", "x", "c", "v", "b", "n", "m", ",", ".", "/")
                 row4Keys.forEach { keyName ->
                     val display = if (keyName.length == 1 && keyName[0].isLetter()) {
-                        if (shiftActive) keyName.uppercase() else keyName
+                        if (modifierState.shiftActive) keyName.uppercase() else keyName
                     } else {
                         keyName
                     }
@@ -429,35 +402,35 @@ fun LandscapeKeyboardScreen(
             ) {
                 LandscapeModifierKey(
                     label = "Ctrl",
-                    active = ctrlActive,
+                    active = modifierState.ctrlActive,
                     weight = 1.3f,
                     onClick = {
-                        handleModifierClick("ctrl", ctrlActive) { ctrlActive = it }
+                        handleModifierClick("ctrl", modifierState.ctrlActive) { modifierState.ctrlActive = it }
                     },
                     onLongClick = {
-                        handleModifierLongClick(ctrlActive) { ctrlActive = it }
+                        handleModifierLongClick(modifierState.ctrlActive) { modifierState.ctrlActive = it }
                     }
                 )
                 LandscapeModifierKey(
                     label = "Win",
-                    active = superActive,
+                    active = modifierState.superActive,
                     weight = 1.1f,
                     onClick = {
-                        handleModifierClick("super", superActive) { superActive = it }
+                        handleModifierClick("super", modifierState.superActive) { modifierState.superActive = it }
                     },
                     onLongClick = {
-                        handleModifierLongClick(superActive) { superActive = it }
+                        handleModifierLongClick(modifierState.superActive) { modifierState.superActive = it }
                     }
                 )
                 LandscapeModifierKey(
                     label = "Alt",
-                    active = altActive,
+                    active = modifierState.altActive,
                     weight = 1.1f,
                     onClick = {
-                        handleModifierClick("alt", altActive) { altActive = it }
+                        handleModifierClick("alt", modifierState.altActive) { modifierState.altActive = it }
                     },
                     onLongClick = {
-                        handleModifierLongClick(altActive) { altActive = it }
+                        handleModifierLongClick(modifierState.altActive) { modifierState.altActive = it }
                     }
                 )
                 LandscapeKey(

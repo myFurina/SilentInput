@@ -598,6 +598,164 @@ pub fn clipboard_read_candidates_for_session(
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackupMimeTarget {
+    Text,
+    Typed(String),
+}
+
+pub fn is_valid_clipboard_mime(mime: &str) -> bool {
+    let trimmed = mime.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && !trimmed.starts_with('-')
+        && trimmed.bytes().all(|b| b.is_ascii_graphic())
+}
+
+pub fn select_clipboard_backup_mime(offered: &[String]) -> Option<BackupMimeTarget> {
+    let mut cleaned: Vec<&str> = Vec::new();
+    for item in offered {
+        let trimmed = item.trim();
+        if !trimmed.is_empty() && !cleaned.contains(&trimmed) {
+            cleaned.push(trimmed);
+        }
+    }
+    if cleaned.is_empty() {
+        return None;
+    }
+
+    // Prefer copying file-manager selection types before generic text fallback
+    for file_mime in ["x-special/gnome-copied-files", "text/uri-list"] {
+        if let Some(found) = cleaned.iter().find(|&&m| m == file_mime) {
+            return Some(BackupMimeTarget::Typed((*found).to_string()));
+        }
+    }
+
+    // Preserve images (e.g., screenshots) cleanly in original binary MIME format
+    for preferred_img in ["image/png", "image/webp", "image/jpeg"] {
+        if let Some(found) = cleaned.iter().find(|&&m| m == preferred_img) {
+            return Some(BackupMimeTarget::Typed((*found).to_string()));
+        }
+    }
+    if let Some(any_img) = cleaned
+        .iter()
+        .find(|&&m| m.starts_with("image/") && is_valid_clipboard_mime(m))
+    {
+        return Some(BackupMimeTarget::Typed((*any_img).to_string()));
+    }
+
+    // Plain/rich UTF-8 text: restore via default text targets so UTF8_STRING/text/plain remain available
+    let is_text = cleaned.iter().any(|&m| {
+        matches!(m, "UTF8_STRING" | "STRING" | "TEXT" | "text/plain")
+            || m.starts_with("text/plain;")
+            || m.starts_with("text/")
+    });
+    if is_text {
+        return Some(BackupMimeTarget::Text);
+    }
+
+    // Fallback: first non-meta valid MIME type
+    cleaned
+        .into_iter()
+        .find(|&m| {
+            !matches!(
+                m,
+                "TARGETS" | "MULTIPLE" | "TIMESTAMP" | "SAVE_TARGETS" | "DELETE" | "ATOM"
+            ) && is_valid_clipboard_mime(m)
+        })
+        .map(|m| BackupMimeTarget::Typed(m.to_string()))
+}
+
+pub fn clipboard_list_types_candidates_for_session(
+    has_wayland: bool,
+    has_x11: bool,
+) -> Vec<(&'static str, Vec<&'static str>)> {
+    let mut out: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
+    if has_wayland || !has_x11 {
+        out.push(("wl-paste", vec!["--list-types"]));
+    }
+    if has_x11 || !has_wayland {
+        out.push(("xclip", vec!["-out", "-selection", "clipboard", "-t", "TARGETS"]));
+    }
+    out
+}
+
+pub fn clipboard_clear_candidates_for_session(
+    has_wayland: bool,
+    has_x11: bool,
+) -> Vec<(&'static str, Vec<&'static str>)> {
+    let mut out: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
+    if has_wayland || !has_x11 {
+        out.push(("wl-copy", vec!["--clear"]));
+    }
+    if has_x11 || !has_wayland {
+        out.push(("xsel", vec!["--clipboard", "--clear"]));
+        out.push(("xclip", vec!["-in", "-selection", "clipboard"]));
+    }
+    out
+}
+
+pub fn clipboard_read_typed_candidates_for_session(
+    has_wayland: bool,
+    has_x11: bool,
+    mime: &str,
+) -> Option<Vec<(&'static str, Vec<String>)>> {
+    if !is_valid_clipboard_mime(mime) {
+        return None;
+    }
+    let mut out = Vec::new();
+    if has_wayland || !has_x11 {
+        out.push((
+            "wl-paste",
+            vec![
+                "--no-newline".to_string(),
+                "--type".to_string(),
+                mime.to_string(),
+            ],
+        ));
+    }
+    if has_x11 || !has_wayland {
+        out.push((
+            "xclip",
+            vec![
+                "-out".to_string(),
+                "-selection".to_string(),
+                "clipboard".to_string(),
+                "-t".to_string(),
+                mime.to_string(),
+            ],
+        ));
+    }
+    Some(out)
+}
+
+pub fn clipboard_write_typed_candidates_for_session(
+    has_wayland: bool,
+    has_x11: bool,
+    mime: &str,
+) -> Option<Vec<(&'static str, Vec<String>)>> {
+    if !is_valid_clipboard_mime(mime) {
+        return None;
+    }
+    let mut out = Vec::new();
+    if has_wayland || !has_x11 {
+        out.push(("wl-copy", vec!["--type".to_string(), mime.to_string()]));
+    }
+    if has_x11 || !has_wayland {
+        out.push((
+            "xclip",
+            vec![
+                "-in".to_string(),
+                "-selection".to_string(),
+                "clipboard".to_string(),
+                "-t".to_string(),
+                mime.to_string(),
+            ],
+        ));
+    }
+    Some(out)
+}
+
 pub fn detect_session_capabilities() -> (bool, bool) {
     let uid = unsafe { libc::geteuid() };
     let runtime_dir = env::var("XDG_RUNTIME_DIR")

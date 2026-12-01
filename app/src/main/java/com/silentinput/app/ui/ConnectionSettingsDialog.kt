@@ -359,7 +359,9 @@ fun SettingsScreen(
             val langShort = when (appLanguage) {
                 AppLanguage.SYSTEM -> strings.languageShortSystem
                 AppLanguage.ZH -> strings.languageShortZh
+                AppLanguage.ZH_HANT -> strings.languageShortZhHant
                 AppLanguage.EN -> strings.languageShortEn
+                AppLanguage.PL -> strings.languageShortPl
             }
             val arrowRotation by animateFloatAsState(
                 targetValue = if (moreExpanded) 180f else 0f,

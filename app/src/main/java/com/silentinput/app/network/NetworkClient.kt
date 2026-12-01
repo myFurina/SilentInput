@@ -1,10 +1,6 @@
 package com.silentinput.app.network
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.net.wifi.WifiManager
-import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.silentinput.app.model.AppLanguage
@@ -23,18 +19,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.*
-import java.net.InetAddress
-import java.net.Socket
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.security.cert.CertificateException
-import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-import javax.net.SocketFactory
-import javax.net.ssl.SSLContext
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.roundToInt
 
@@ -43,7 +29,7 @@ class NetworkClient(
     initialLanguage: AppLanguage = AppLanguage.ZH,
     private val udpReprobeIntervalMs: Long = DEFAULT_UDP_REPROBE_INTERVAL_MS,
     private val wifiLockIdleTimeoutMs: Long = DEFAULT_WIFI_LOCK_IDLE_TIMEOUT_MS
-) : BaseInputTransport(initialLanguage) {
+) : BaseInputTransport(initialLanguage, context) {
 
     data class ParsedEndpoint(val host: String, val port: Int) {
         val isIpv6: Boolean get() = host.contains(':')
@@ -136,23 +122,26 @@ class NetworkClient(
         }
     }
 
-    private val tofuPrefs = context?.applicationContext?.getSharedPreferences(TOFU_PREFS_NAME, Context.MODE_PRIVATE)
-    private val wifiManager = context?.applicationContext?.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-    private val connectivityManager =
-        context?.applicationContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    private var wifiLock: WifiManager.WifiLock? = null
-    private var wifiLockIdleJob: Job? = null
-    @Volatile
-    private var lastMouseActivityNs: Long = 0L
+    private val stateLock = Any()
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val tofuTls = TofuTlsFactory(context, TOFU_PREFS_NAME, stateLock, TAG)
     private var activeHostIsLan = false
+    private val wifiLowLatency = WifiLowLatencyController(
+        context = context,
+        scope = scope,
+        stateLock = stateLock,
+        idleTimeoutMs = wifiLockIdleTimeoutMs,
+        tag = TAG,
+        canHoldLock = { activeHostIsLan && !isInBackground && _isAuthenticated.value }
+    )
 
-    private val wsMoveLock = Any()
-    private var pendingWsMoveDx = 0f
-    private var pendingWsMoveDy = 0f
-    private var hasPendingWsMove = false
-    private var wsMoveFlushJob: Job? = null
-    private var pendingWsTouchpad: List<TouchpadContact>? = null
-    private var wsTouchFlushJob: Job? = null
+    private val wsMotionBatcher = WsMotionBatcher(
+        scope = scope,
+        coalesceIntervalMs = WS_MOVE_COALESCE_INTERVAL_MS,
+        currentSocket = { webSocket },
+        isLanHost = { activeHostIsLan },
+        onSendFailure = { ws -> handleWsSendFailure(ws) }
+    )
 
     @Volatile
     private var udpMouseChannel: UdpMouseChannel? = null
@@ -167,25 +156,6 @@ class NetworkClient(
     @Volatile
     private var baseClientInitialized = false
 
-    private class TcpNoDelaySocketFactory : SocketFactory() {
-        private val delegate = getDefault()
-
-        private fun configure(socket: Socket): Socket {
-            try {
-                socket.tcpNoDelay = true
-            } catch (_: Exception) {}
-            return socket
-        }
-
-        override fun createSocket(): Socket = configure(delegate.createSocket())
-        override fun createSocket(host: String?, port: Int): Socket = configure(delegate.createSocket(host, port))
-        override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
-            configure(delegate.createSocket(host, port, localHost, localPort))
-        override fun createSocket(host: InetAddress?, port: Int): Socket = configure(delegate.createSocket(host, port))
-        override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
-            configure(delegate.createSocket(address, port, localAddress, localPort))
-    }
-
     // Base OkHttpClient owning the shared Dispatcher and ConnectionPool
     private val baseClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -198,63 +168,24 @@ class NetworkClient(
             .also { baseClientInitialized = true }
     }
 
-    private fun sha256Hex(cert: X509Certificate): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
-        return digest.joinToString("") { "%02x".format(it) }
-    }
-
     private fun buildClientForHost(endpoint: ParsedEndpoint, useTls: Boolean, connGen: Long): OkHttpClient {
         if (!useTls) return baseClient
-
-        val isLocalhost = isLoopbackHost(endpoint.host)
-        val hostKey = endpoint.hostKey
-
-        val trustManager = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-            override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
-
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-                if (isLocalhost) return
-                if (chain.isNullOrEmpty()) {
-                    throw CertificateException("Empty server certificate chain")
-                }
-                val fingerprint = sha256Hex(chain[0])
-                val prefs = tofuPrefs
-                    ?: throw CertificateException("TOFU certificate store unavailable")
-                synchronized(stateLock) {
-                    val saved = prefs.getString(hostKey, null)
-                    if (saved == null) {
-                        // Zero-friction TOFU: silently pin leaf cert SHA-256 on first connect
-                        prefs.edit().putString(hostKey, fingerprint).apply()
-                        Log.i(TAG, "TOFU pinned new certificate for $hostKey (${formatShortFingerprint(fingerprint)})")
-                    } else if (!saved.equals(fingerprint, ignoreCase = true)) {
-                        if (connectionGeneration == connGen) {
-                            _certMismatchHost.value = hostKey
-                            _savedCertFingerprint.value = saved
-                            _pendingCertFingerprint.value = fingerprint
-                        }
-                        Log.w(TAG, "TOFU certificate mismatch for $hostKey!")
-                        throw CertificateException("TOFU_CERT_MISMATCH:$hostKey")
-                    }
-                    Unit
-                }
+        return tofuTls.buildClient(
+            baseClient = baseClient,
+            hostKey = endpoint.hostKey,
+            isLocalhost = isLoopbackHost(endpoint.host)
+        ) { saved, pending ->
+            if (connectionGeneration == connGen) {
+                _certMismatchHost.value = endpoint.hostKey
+                _savedCertFingerprint.value = saved
+                _pendingCertFingerprint.value = pending
             }
         }
-
-        val sslContext = SSLContext.getInstance("TLS")
-        sslContext.init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
-
-        return baseClient.newBuilder()
-            .sslSocketFactory(sslContext.socketFactory, trustManager)
-            .hostnameVerifier { _, _ -> true } // LAN/Tailscale connections authenticate via pinned cert fingerprint
-            .build()
     }
 
     @Volatile
     private var webSocket: WebSocket? = null
-    private val stateLock = Any()
     private var connectionGeneration: Long = 0L
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var pingJob: Job? = null
     private var reconnectJob: Job? = null
     private var reconnectAttempts: Int = 0
@@ -387,16 +318,8 @@ class NetworkClient(
         defaultPort: Int = DEFAULT_PORT,
         fingerprintHex: String
     ): Boolean {
-        val prefs = tofuPrefs ?: return false
         val endpoint = parseServerEndpoint(rawIp, defaultPort) ?: return false
-        val cleanFp = fingerprintHex.trim().lowercase()
-        if (cleanFp.length != 64 || !cleanFp.all { it in '0'..'9' || it in 'a'..'f' }) {
-            return false
-        }
-        synchronized(stateLock) {
-            prefs.edit().putString(endpoint.hostKey, cleanFp).apply()
-        }
-        return true
+        return tofuTls.pinFingerprint(endpoint.hostKey, fingerprintHex)
     }
 
     fun trustNewCertificateAndReconnect() {
@@ -404,7 +327,7 @@ class NetworkClient(
             val hostKey = _certMismatchHost.value
             val newFp = _pendingCertFingerprint.value
             if (hostKey != null && newFp != null) {
-                tofuPrefs?.edit()?.putString(hostKey, newFp)?.apply()
+                tofuTls.saveFingerprintLocked(hostKey, newFp)
                 Log.i(TAG, "User accepted new TOFU certificate for $hostKey")
             }
             reconnectAttempts = 0
@@ -520,14 +443,13 @@ class NetworkClient(
                                 _isAuthenticated.value = true
                                 _isTransportReady.value = _isConnected.value
                                 reconnectAttempts = 0
-                                msg.unicodeDirectTyping?.let {
-                                    _supportsUnicodeDirectTyping.value = it
-                                }
-                                _supportsHiResWheel.value = msg.hiResWheel == true
-                                _supportsNativeTouchpad.value = msg.nativeTouchpad == true
-                                msg.touchpadMax?.takeIf { it in 4000..65535 }?.let {
-                                    _nativeTouchpadMaxCoord.value = it
-                                }
+                                applyServerCapabilities(
+                                    unicodeDirectTyping = msg.unicodeDirectTyping,
+                                    hiResWheel = msg.hiResWheel,
+                                    nativeTouchpad = msg.nativeTouchpad,
+                                    touchpadMax = msg.touchpadMax,
+                                    resetMissingBooleans = true
+                                )
                                 setConnectionError(null)
                                 activeUdpSpec = null
                                 udpReprobeJob?.cancel()
@@ -570,26 +492,32 @@ class NetworkClient(
                     is ServerMessage.Status -> {
                         synchronized(stateLock) {
                             if (this@NetworkClient.webSocket !== webSocket) return
-                            msg.unicodeDirectTyping?.let {
-                                _supportsUnicodeDirectTyping.value = it
-                            }
-                            msg.hiResWheel?.let {
-                                _supportsHiResWheel.value = it
-                            }
-                            msg.nativeTouchpad?.let {
-                                _supportsNativeTouchpad.value = it
-                            }
-                            msg.touchpadMax?.takeIf { it in 4000..65535 }?.let {
-                                _nativeTouchpadMaxCoord.value = it
-                            }
-                            msg.version?.let {
-                                _daemonVersion.value = it
-                            }
+                            applyServerCapabilities(
+                                unicodeDirectTyping = msg.unicodeDirectTyping,
+                                hiResWheel = msg.hiResWheel,
+                                nativeTouchpad = msg.nativeTouchpad,
+                                touchpadMax = msg.touchpadMax,
+                                daemonVersion = msg.version
+                            )
                         }
                     }
-                    is ServerMessage.PasteResult -> {
-                        if (msg.status == "busy") {
-                            _pasteQueueBusyEvent.tryEmit(msg.message)
+                    is ServerMessage.PasteResult -> emitPasteResult(msg.status, msg.message)
+                    is ServerMessage.ClipboardContent -> emitClipboardContent(
+                        status = msg.status,
+                        content = msg.content,
+                        truncated = msg.truncated,
+                        message = msg.message
+                    )
+                    is ServerMessage.Kicked -> {
+                        Log.i(TAG, "Disconnected by PC host: ${msg.reason}")
+                        synchronized(stateLock) {
+                            if (this@NetworkClient.webSocket !== webSocket) return
+                            shouldBeConnected = false
+                            _isReconnecting.value = false
+                            reconnectJob?.cancel()
+                            reconnectJob = null
+                            disconnectSocketOnlyLocked()
+                            setConnectionError { it.netErrKickedByPc }
                         }
                     }
                     ServerMessage.AuthRequired -> {
@@ -737,104 +665,9 @@ class NetworkClient(
         }
     }
 
-    private fun isOnWifiNetwork(): Boolean {
-        val cm = connectivityManager ?: return true
-        return try {
-            val active = cm.activeNetwork ?: return false
-            val caps = cm.getNetworkCapabilities(active) ?: return false
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-        } catch (_: Exception) {
-            true
-        }
-    }
-
-    private fun noteTrackpadActivity() {
-        if (!activeHostIsLan || isInBackground) return
-        lastMouseActivityNs = System.nanoTime()
-        synchronized(stateLock) {
-            if (!activeHostIsLan || isInBackground || !_isAuthenticated.value) return
-            if (!isOnWifiNetwork()) {
-                releaseWifiLockLocked()
-                return
-            }
-            acquireWifiLockLocked()
-            if (wifiLockIdleJob?.isActive != true) {
-                val timeoutNs = wifiLockIdleTimeoutMs.coerceAtLeast(100L) * 1_000_000L
-                wifiLockIdleJob = scope.launch {
-                    while (isActive) {
-                        val elapsedNs = System.nanoTime() - lastMouseActivityNs
-                        val remainingMs = ((timeoutNs - elapsedNs) / 1_000_000L).coerceAtLeast(0L)
-                        if (remainingMs == 0L) {
-                            synchronized(stateLock) {
-                                if ((System.nanoTime() - lastMouseActivityNs) >= timeoutNs) {
-                                    releaseWifiLockLocked()
-                                    if (wifiLockIdleJob === coroutineContext[Job]) {
-                                        wifiLockIdleJob = null
-                                    }
-                                }
-                            }
-                            break
-                        }
-                        delay(remainingMs.coerceAtLeast(50L))
-                    }
-                }
-            }
-        }
-    }
-
-    private fun acquireWifiLockLocked() {
-        val wm = wifiManager ?: return
-        if (isInBackground || !activeHostIsLan || !isOnWifiNetwork()) return
-        try {
-            if (wifiLock == null) {
-                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
-                wifiLock = wm.createWifiLock(mode, "SilentInput:LowLatencyLan")?.apply {
-                    setReferenceCounted(false)
-                }
-            }
-            val lock = wifiLock
-            if (lock != null && !lock.isHeld) {
-                lock.acquire()
-                Log.d(TAG, "Acquired low-latency Wi-Fi lock")
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to acquire Wi-Fi lock: ${e.message}")
-        }
-    }
-
-    private fun releaseWifiLockLocked() {
-        wifiLockIdleJob?.cancel()
-        wifiLockIdleJob = null
-        try {
-            val lock = wifiLock
-            if (lock != null && lock.isHeld) {
-                lock.release()
-                Log.d(TAG, "Released low-latency Wi-Fi lock")
-            }
-        } catch (_: Exception) {}
-    }
-
-    private fun clearPendingWsMoves() {
-        synchronized(wsMoveLock) {
-            wsMoveFlushJob?.cancel()
-            wsMoveFlushJob = null
-            pendingWsMoveDx = 0f
-            pendingWsMoveDy = 0f
-            hasPendingWsMove = false
-            wsTouchFlushJob?.cancel()
-            wsTouchFlushJob = null
-            pendingWsTouchpad = null
-        }
-    }
-
     private fun handleDisconnectedLocked() {
-        clearPendingWsMoves()
-        releaseWifiLockLocked()
+        wsMotionBatcher.clear()
+        wifiLowLatency.releaseLocked()
         udpReprobeJob?.cancel()
         udpReprobeJob = null
         activeUdpSpec = null
@@ -918,7 +751,7 @@ class NetworkClient(
             udpReprobeJob?.cancel()
             udpReprobeJob = null
             stopPingLoopLocked()
-            releaseWifiLockLocked()
+            wifiLowLatency.releaseLocked()
         }
     }
 
@@ -1042,85 +875,34 @@ class NetworkClient(
         return sendJson(ProtocolPayloads.buildPasteJson(text, enter = enter, mode = mode))
     }
 
+    override fun requestPcClipboard(): Boolean {
+        return sendJson(ProtocolPayloads.buildGetClipboardJson())
+    }
+
     override fun sendKey(key: String, action: String): Boolean {
         return sendJson(ProtocolPayloads.buildKeyJson(key, action = action))
     }
 
-    override fun sendTouchpadFrame(contacts: List<TouchpadContact>, isTransition: Boolean): Boolean {
-        noteTrackpadActivity()
+    override fun sendTouchpadFrame(
+        contacts: List<TouchpadContact>,
+        isTransition: Boolean,
+        timestampUs: Long
+    ): Boolean {
+        wifiLowLatency.noteActivity()
         val udp = udpMouseChannel
         if (udp != null && udp.isReady) {
-            udp.enqueueTouchpadFrame(contacts, isTransition)
+            udp.enqueueTouchpadFrame(contacts, isTransition, timestampUs)
             return true
         }
         val ws = webSocket ?: return false
-        if (isTransition || !activeHostIsLan) {
-            var sendFailed = false
-            synchronized(wsMoveLock) {
-                val stale = pendingWsTouchpad
-                pendingWsTouchpad = null
-                if (stale != null && stale != contacts && !ws.send(ProtocolPayloads.buildTouchpadJson(stale))) {
-                    sendFailed = true
-                }
-                if (!sendFailed && !ws.send(ProtocolPayloads.buildTouchpadJson(contacts))) {
-                    sendFailed = true
-                }
-            }
-            if (sendFailed) {
-                handleWsSendFailure(ws)
-                return false
-            }
-            return true
-        }
-        var sendFailed = false
-        synchronized(wsMoveLock) {
-            if (pendingWsTouchpad == null && ws.queueSize() == 0L) {
-                sendFailed = !ws.send(ProtocolPayloads.buildTouchpadJson(contacts))
-            } else {
-                pendingWsTouchpad = contacts
-                if (wsTouchFlushJob?.isActive != true) {
-                    wsTouchFlushJob = scope.launch {
-                        while (isActive && webSocket === ws) {
-                            delay(WS_MOVE_COALESCE_INTERVAL_MS)
-                            if (!flushPendingWsTouchpad(ws)) break
-                            val morePending = synchronized(wsMoveLock) { pendingWsTouchpad != null }
-                            if (!morePending) break
-                        }
-                        synchronized(wsMoveLock) {
-                            if (wsTouchFlushJob === coroutineContext[Job]) {
-                                wsTouchFlushJob = null
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (sendFailed) {
-            handleWsSendFailure(ws)
-            return false
-        }
-        return true
-    }
-
-    private fun flushPendingWsTouchpad(expectedWs: WebSocket): Boolean {
-        var sendFailed = false
-        synchronized(wsMoveLock) {
-            val pending = pendingWsTouchpad ?: return true
-            pendingWsTouchpad = null
-            sendFailed = !expectedWs.send(ProtocolPayloads.buildTouchpadJson(pending))
-        }
-        if (sendFailed) {
-            handleWsSendFailure(expectedWs)
-            return false
-        }
-        return true
+        return wsMotionBatcher.sendTouchpadFrame(ws, contacts, isTransition, timestampUs)
     }
 
     override fun sendMouse(dx: Float, dy: Float, action: String, wheel: Float, hwheel: Float): Boolean {
         val hiRes = _supportsHiResWheel.value
         val isMotionOrScroll = action == MouseAction.MOVE.wireValue || action == MouseAction.SCROLL.wireValue
         if (isMotionOrScroll) {
-            noteTrackpadActivity()
+            wifiLowLatency.noteActivity()
         }
         val udp = udpMouseChannel
         if (isMotionOrScroll && udp != null && udp.isReady) {
@@ -1179,116 +961,12 @@ class NetworkClient(
 
     private fun enqueueOrSendWsMove(dx: Float, dy: Float): Boolean {
         val ws = webSocket ?: return false
-        if (!dx.isFinite() || !dy.isFinite() || (dx == 0f && dy == 0f)) return true
-
-        // USB loopback (<1ms) needs zero artificial 8ms coalescing lag
-        if (!activeHostIsLan) {
-            return sendJson(ProtocolPayloads.buildMouseJson(dx, dy, action = MouseAction.MOVE.wireValue))
-        }
-
-        var sendFailed = false
-        synchronized(wsMoveLock) {
-            if (!hasPendingWsMove && ws.queueSize() == 0L) {
-                val directPayload = ProtocolPayloads.buildMouseJson(dx, dy, action = MouseAction.MOVE.wireValue)
-                sendFailed = !ws.send(directPayload)
-            } else {
-                pendingWsMoveDx += dx
-                pendingWsMoveDy += dy
-                hasPendingWsMove = true
-                if (wsMoveFlushJob?.isActive != true) {
-                    wsMoveFlushJob = scope.launch {
-                        while (isActive && webSocket === ws) {
-                            delay(WS_MOVE_COALESCE_INTERVAL_MS)
-                            if (!flushPendingWsMoves(ws)) break
-                            val morePending = synchronized(wsMoveLock) {
-                                hasPendingWsMove
-                            }
-                            if (!morePending) break
-                        }
-                        synchronized(wsMoveLock) {
-                            if (wsMoveFlushJob === coroutineContext[Job]) {
-                                wsMoveFlushJob = null
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (sendFailed) {
-            handleWsSendFailure(ws)
-            return false
-        }
-        return true
-    }
-
-    private fun flushPendingWsMoves(expectedWs: WebSocket): Boolean {
-        var sendFailed = false
-        synchronized(wsMoveLock) {
-            if (!hasPendingWsMove) return true
-            val dx = pendingWsMoveDx
-            val dy = pendingWsMoveDy
-            pendingWsMoveDx = 0f
-            pendingWsMoveDy = 0f
-            hasPendingWsMove = false
-            if (dx == 0f && dy == 0f) return true
-            val payload = ProtocolPayloads.buildMouseJson(
-                dx,
-                dy,
-                action = MouseAction.MOVE.wireValue
-            )
-            sendFailed = !expectedWs.send(payload)
-        }
-        if (sendFailed) {
-            handleWsSendFailure(expectedWs)
-            return false
-        }
-        return true
+        return wsMotionBatcher.enqueueOrSendMove(ws, dx, dy)
     }
 
     private fun sendJson(payload: String, preMove: Pair<Float, Float>? = null): Boolean {
         val ws = webSocket ?: return false
-        var sendFailed = false
-        synchronized(wsMoveLock) {
-            var moveDx = 0f
-            var moveDy = 0f
-            var hasMoveToFlush = false
-            if (hasPendingWsMove) {
-                moveDx += pendingWsMoveDx
-                moveDy += pendingWsMoveDy
-                pendingWsMoveDx = 0f
-                pendingWsMoveDy = 0f
-                hasPendingWsMove = false
-                hasMoveToFlush = true
-            }
-            if (preMove != null) {
-                moveDx += preMove.first
-                moveDy += preMove.second
-                hasMoveToFlush = true
-            }
-            if (hasMoveToFlush && (moveDx != 0f || moveDy != 0f)) {
-                val movePayload = ProtocolPayloads.buildMouseJson(
-                    moveDx,
-                    moveDy,
-                    action = MouseAction.MOVE.wireValue
-                )
-                if (!ws.send(movePayload)) {
-                    sendFailed = true
-                }
-            }
-            val pendingTouch = pendingWsTouchpad
-            pendingWsTouchpad = null
-            if (!sendFailed && pendingTouch != null && !ws.send(ProtocolPayloads.buildTouchpadJson(pendingTouch))) {
-                sendFailed = true
-            }
-            if (!sendFailed && !ws.send(payload)) {
-                sendFailed = true
-            }
-        }
-        if (sendFailed) {
-            handleWsSendFailure(ws)
-            return false
-        }
-        return true
+        return wsMotionBatcher.sendJsonOrdered(ws, payload, preMove)
     }
 
     private fun handleWsSendFailure(ws: WebSocket) {
@@ -1303,8 +981,8 @@ class NetworkClient(
     }
 
     private fun disconnectSocketOnlyLocked() {
-        clearPendingWsMoves()
-        releaseWifiLockLocked()
+        wsMotionBatcher.clear()
+        wifiLowLatency.releaseLocked()
         stopPingLoopLocked()
         udpReprobeJob?.cancel()
         udpReprobeJob = null
@@ -1349,24 +1027,21 @@ class NetworkClient(
     fun getPinnedFingerprint(rawIp: String = serverIp, defaultPort: Int = serverPort): String? {
         val endpoint = parseServerEndpoint(rawIp, defaultPort) ?: return null
         if (isLoopbackHost(endpoint.host)) return null
-        val prefs = tofuPrefs ?: return null
-        return synchronized(stateLock) {
-            prefs.getString(endpoint.hostKey, null)
-        }
+        return tofuTls.getPinnedFingerprint(endpoint.hostKey)
     }
 
     fun clearPinnedCertificate(rawIp: String = serverIp, defaultPort: Int = serverPort): Boolean {
         val endpoint = parseServerEndpoint(rawIp, defaultPort) ?: return false
-        val prefs = tofuPrefs ?: return false
+        var cleared = false
         synchronized(stateLock) {
-            prefs.edit().remove(endpoint.hostKey).apply()
-            if (_certMismatchHost.value == endpoint.hostKey) {
+            cleared = tofuTls.clearPinnedFingerprint(endpoint.hostKey)
+            if (cleared && _certMismatchHost.value == endpoint.hostKey) {
                 _certMismatchHost.value = null
                 _pendingCertFingerprint.value = null
                 _savedCertFingerprint.value = null
             }
         }
-        return true
+        return cleared
     }
 
     override fun destroy() {

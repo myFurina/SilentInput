@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -46,6 +47,7 @@ import com.silentinput.app.ui.KeyboardScreen
 import com.silentinput.app.ui.LandscapeKeyboardScreen
 import com.silentinput.app.ui.LocalAppStrings
 import com.silentinput.app.ui.LocalResolvedLanguage
+import com.silentinput.app.ui.PcClipboardDialog
 import com.silentinput.app.ui.SettingsScreen
 import com.silentinput.app.ui.TextSenderScreen
 import com.silentinput.app.ui.TrackpadScreen
@@ -94,6 +96,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val isDarkMode by viewModel.isDarkMode.collectAsState()
+            val lightThemePreset by viewModel.lightThemePreset.collectAsState()
+            val darkThemePreset by viewModel.darkThemePreset.collectAsState()
             val appLanguage by viewModel.appLanguage.collectAsState()
             val configuration = LocalConfiguration.current
             val systemLocale = if (!configuration.locales.isEmpty) {
@@ -102,13 +106,19 @@ class MainActivity : ComponentActivity() {
                 Locale.getDefault()
             }
             val resolvedLanguage = AppLocaleResolver.resolve(appLanguage, systemLocale)
-            val strings = remember(resolvedLanguage) { AppStrings.forResolved(resolvedLanguage) }
+            val strings = remember(resolvedLanguage) {
+                AppStrings.forResolved(resolvedLanguage, context = this@MainActivity)
+            }
 
             CompositionLocalProvider(
                 LocalResolvedLanguage provides resolvedLanguage,
                 LocalAppStrings provides strings
             ) {
-                SilentInputTheme(darkTheme = isDarkMode) {
+                SilentInputTheme(
+                    darkTheme = isDarkMode,
+                    lightPreset = lightThemePreset,
+                    darkPreset = darkThemePreset
+                ) {
                     MainAppScaffold(
                         viewModel = viewModel,
                         onRequestBtPermission = { requestBluetoothPermission() },
@@ -197,9 +207,11 @@ fun MainAppScaffold(
     val snippets by viewModel.snippets.collectAsState()
     val quickEditKeys by viewModel.quickEditKeys.collectAsState()
     val longTextInput by viewModel.longTextInput.collectAsState()
+    val passwordInput by viewModel.passwordInput.collectAsState()
     val sendTargetMode by viewModel.sendTargetMode.collectAsState()
     val clearOnSend by viewModel.clearOnSend.collectAsState()
     val enterOnSend by viewModel.enterOnSend.collectAsState()
+    val pcClipboardDialog by viewModel.pcClipboardDialog.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showSettingsPage by rememberSaveable { mutableStateOf(false) }
@@ -234,6 +246,24 @@ fun MainAppScaffold(
         }
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    val protectPasswordWindow = !showSettingsPage &&
+        !showLandscapeKeyboard &&
+        selectedTab == 2 &&
+        sendTargetMode == com.silentinput.app.model.SendTargetMode.KEYS.wireValue
+    DisposableEffect(activity, protectPasswordWindow) {
+        val win = activity?.window
+        if (win != null) {
+            if (protectPasswordWindow) {
+                win.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                win.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+        onDispose {
+            win?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 
@@ -388,8 +418,8 @@ fun MainAppScaffold(
                         onMouseMove = { dx, dy -> viewModel.sendMouseMove(dx, dy) },
                         onMouseClick = { viewModel.sendMouseClick(it) },
                         onMouseScroll = { w, hw -> viewModel.sendMouseScroll(w, hw) },
-                        onTouchpadFrame = { contacts, isTransition ->
-                            viewModel.sendTouchpadFrame(contacts, isTransition)
+                        onTouchpadFrame = { contacts, isTransition, timestampUs ->
+                            viewModel.sendTouchpadFrame(contacts, isTransition, timestampUs)
                         },
                         onLeftMouseHoldChange = { viewModel.setLeftMouseHold(it) },
                         onSendKey = { viewModel.sendKey(it) }
@@ -402,6 +432,8 @@ fun MainAppScaffold(
                         nativeTouchpadActive = isNativeTouchpadActive,
                         inputText = longTextInput,
                         onInputTextChange = { viewModel.updateLongTextInput(it) },
+                        passwordText = passwordInput,
+                        onPasswordTextChange = { viewModel.updatePasswordInput(it) },
                         targetMode = sendTargetMode,
                         onTargetModeChange = { viewModel.setSendTargetMode(it) },
                         clearOnSend = clearOnSend,
@@ -423,15 +455,25 @@ fun MainAppScaffold(
                         onMouseMove = { dx, dy -> viewModel.sendMouseMove(dx, dy) },
                         onMouseClick = { viewModel.sendMouseClick(it) },
                         onMouseScroll = { w, hw -> viewModel.sendMouseScroll(w, hw) },
-                        onTouchpadFrame = { contacts, isTransition ->
-                            viewModel.sendTouchpadFrame(contacts, isTransition)
+                        onTouchpadFrame = { contacts, isTransition, timestampUs ->
+                            viewModel.sendTouchpadFrame(contacts, isTransition, timestampUs)
                         },
                         onLeftMouseHoldChange = { viewModel.setLeftMouseHold(it) },
+                        onPullPcClipboard = { viewModel.requestPcClipboard() },
                         onOpenSettings = { openSettings(expandMore = true) }
                     )
                 }
             }
         }
+    }
+
+    pcClipboardDialog?.let { dialogState ->
+        PcClipboardDialog(
+            state = dialogState,
+            onRefresh = { viewModel.requestPcClipboard() },
+            onInsert = { text -> viewModel.insertPulledClipboardText(text) },
+            onDismiss = { viewModel.dismissPcClipboardDialog() }
+        )
     }
 }
 
@@ -440,6 +482,7 @@ internal fun TopBarConnectionStatusSubtitle(
     viewModel: MainViewModel
 ) {
     val resolvedLanguage = LocalResolvedLanguage.current
+    val strings = LocalAppStrings.current
     val currentMode by viewModel.connectionMode.collectAsState()
     val activeServerIp by viewModel.activeServerIp.collectAsState()
 
@@ -472,7 +515,8 @@ internal fun TopBarConnectionStatusSubtitle(
         netLatencyMs = latencyMs,
         activeServerIp = activeServerIp,
         isUdpMouseActive = isUdpMouseActive,
-        language = resolvedLanguage
+        language = resolvedLanguage,
+        strings = strings
     )
 
     val rawStatusColor = when (topBarStatus.tone) {

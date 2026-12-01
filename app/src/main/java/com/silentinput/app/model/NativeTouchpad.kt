@@ -33,7 +33,8 @@ data class TouchpadContact(
  */
 data class TouchpadEmitFrame(
     val contacts: List<TouchpadContact>,
-    val isTransition: Boolean
+    val isTransition: Boolean,
+    val timestampUs: Long? = null
 )
 
 /**
@@ -558,7 +559,9 @@ class NativeTouchpadSessionFilter(
 
     private var entryCoalesceStartMs: Long = 0L
     private var bufferedDown: List<TouchpadContact>? = null
+    private var bufferedDownTsUs: Long? = null
     private var bufferedLatest: List<TouchpadContact>? = null
+    private var bufferedLatestTsUs: Long? = null
     private var peakPointerCount: Int = 0
     private var liftLocked: Boolean = false
     private var hasSentLiveTouch: Boolean = false
@@ -580,45 +583,62 @@ class NativeTouchpadSessionFilter(
     fun reset() {
         entryCoalesceStartMs = 0L
         bufferedDown = null
+        bufferedDownTsUs = null
         bufferedLatest = null
+        bufferedLatestTsUs = null
         peakPointerCount = 0
         liftLocked = false
         hasSentLiveTouch = false
     }
 
     @Synchronized
-    fun onDown(contacts: List<TouchpadContact>, timeMs: Long): List<TouchpadEmitFrame> {
+    fun onDown(
+        contacts: List<TouchpadContact>,
+        timeMs: Long,
+        timeUs: Long? = null
+    ): List<TouchpadEmitFrame> {
         reset()
         if (contacts.isEmpty()) return emptyList()
         if (contacts.size == 1 && entryCoalesceMs > 0L) {
             bufferedDown = contacts
+            bufferedDownTsUs = timeUs
             bufferedLatest = contacts
+            bufferedLatestTsUs = timeUs
             entryCoalesceStartMs = timeMs
             peakPointerCount = 1
             return emptyList()
         }
         peakPointerCount = contacts.size
         hasSentLiveTouch = true
-        return listOf(TouchpadEmitFrame(contacts, isTransition = true))
+        return listOf(TouchpadEmitFrame(contacts, isTransition = true, timestampUs = timeUs))
     }
 
     @Synchronized
-    fun onPointerDown(contacts: List<TouchpadContact>): List<TouchpadEmitFrame> {
+    fun onPointerDown(
+        contacts: List<TouchpadContact>,
+        timeUs: Long? = null
+    ): List<TouchpadEmitFrame> {
         if (liftLocked) return emptyList()
-        if (contacts.isEmpty()) return onAllUp()
+        if (contacts.isEmpty()) return onAllUp(timeUs)
         if (bufferedDown != null) {
             bufferedDown = null
+            bufferedDownTsUs = null
             bufferedLatest = null
+            bufferedLatestTsUs = null
         }
         if (contacts.size > peakPointerCount) {
             peakPointerCount = contacts.size
         }
         hasSentLiveTouch = true
-        return listOf(TouchpadEmitFrame(contacts, isTransition = true))
+        return listOf(TouchpadEmitFrame(contacts, isTransition = true, timestampUs = timeUs))
     }
 
     @Synchronized
-    fun onMove(contacts: List<TouchpadContact>, timeMs: Long): List<TouchpadEmitFrame> {
+    fun onMove(
+        contacts: List<TouchpadContact>,
+        timeMs: Long,
+        timeUs: Long? = null
+    ): List<TouchpadEmitFrame> {
         if (liftLocked) return emptyList()
         if (contacts.isEmpty()) return emptyList()
 
@@ -626,25 +646,31 @@ class NativeTouchpadSessionFilter(
         if (down != null) {
             if (contacts.size >= 2) {
                 bufferedDown = null
+                bufferedDownTsUs = null
                 bufferedLatest = null
+                bufferedLatestTsUs = null
                 peakPointerCount = contacts.size
                 hasSentLiveTouch = true
-                return listOf(TouchpadEmitFrame(contacts, isTransition = true))
+                return listOf(TouchpadEmitFrame(contacts, isTransition = true, timestampUs = timeUs))
             }
             if ((timeMs - entryCoalesceStartMs) < entryCoalesceMs) {
                 bufferedLatest = contacts
+                bufferedLatestTsUs = timeUs
                 return emptyList()
             }
+            val downTsUs = bufferedDownTsUs
             bufferedDown = null
+            bufferedDownTsUs = null
             bufferedLatest = null
+            bufferedLatestTsUs = null
             hasSentLiveTouch = true
             return if (contacts != down) {
                 listOf(
-                    TouchpadEmitFrame(down, isTransition = true),
-                    TouchpadEmitFrame(contacts, isTransition = false)
+                    TouchpadEmitFrame(down, isTransition = true, timestampUs = downTsUs),
+                    TouchpadEmitFrame(contacts, isTransition = false, timestampUs = timeUs)
                 )
             } else {
-                listOf(TouchpadEmitFrame(down, isTransition = true))
+                listOf(TouchpadEmitFrame(down, isTransition = true, timestampUs = downTsUs))
             }
         }
 
@@ -653,7 +679,7 @@ class NativeTouchpadSessionFilter(
             val shouldEmit = hasSentLiveTouch
             hasSentLiveTouch = false
             return if (shouldEmit) {
-                listOf(TouchpadEmitFrame(emptyList(), isTransition = true))
+                listOf(TouchpadEmitFrame(emptyList(), isTransition = true, timestampUs = timeUs))
             } else {
                 emptyList()
             }
@@ -663,32 +689,41 @@ class NativeTouchpadSessionFilter(
             peakPointerCount = contacts.size
         }
         hasSentLiveTouch = true
-        return listOf(TouchpadEmitFrame(contacts, isTransition = false))
+        return listOf(TouchpadEmitFrame(contacts, isTransition = false, timestampUs = timeUs))
     }
 
     @Synchronized
     fun onEntryTimeout(): List<TouchpadEmitFrame> {
         val down = bufferedDown ?: return emptyList()
+        val downTsUs = bufferedDownTsUs
         val latest = bufferedLatest
+        val latestTsUs = bufferedLatestTsUs
         bufferedDown = null
+        bufferedDownTsUs = null
         bufferedLatest = null
+        bufferedLatestTsUs = null
         if (liftLocked) return emptyList()
         hasSentLiveTouch = true
         return if (latest != null && latest != down) {
             listOf(
-                TouchpadEmitFrame(down, isTransition = true),
-                TouchpadEmitFrame(latest, isTransition = false)
+                TouchpadEmitFrame(down, isTransition = true, timestampUs = downTsUs),
+                TouchpadEmitFrame(latest, isTransition = false, timestampUs = latestTsUs)
             )
         } else {
-            listOf(TouchpadEmitFrame(down, isTransition = true))
+            listOf(TouchpadEmitFrame(down, isTransition = true, timestampUs = downTsUs))
         }
     }
 
     @Synchronized
-    fun onPointerUp(remainingContacts: List<TouchpadContact>): List<TouchpadEmitFrame> {
+    fun onPointerUp(
+        remainingContacts: List<TouchpadContact>,
+        timeUs: Long? = null
+    ): List<TouchpadEmitFrame> {
         if (bufferedDown != null) {
             bufferedDown = null
+            bufferedDownTsUs = null
             bufferedLatest = null
+            bufferedLatestTsUs = null
         }
         if (liftLocked) return emptyList()
         if (antiLiftWhip && peakPointerCount >= 2 && remainingContacts.size < peakPointerCount) {
@@ -696,39 +731,40 @@ class NativeTouchpadSessionFilter(
             val shouldEmit = hasSentLiveTouch
             hasSentLiveTouch = false
             return if (shouldEmit) {
-                listOf(TouchpadEmitFrame(emptyList(), isTransition = true))
+                listOf(TouchpadEmitFrame(emptyList(), isTransition = true, timestampUs = timeUs))
             } else {
                 emptyList()
             }
         }
         if (remainingContacts.isEmpty()) {
-            return onAllUp()
+            return onAllUp(timeUs)
         }
         hasSentLiveTouch = true
-        return listOf(TouchpadEmitFrame(remainingContacts, isTransition = true))
+        return listOf(TouchpadEmitFrame(remainingContacts, isTransition = true, timestampUs = timeUs))
     }
 
     @Synchronized
-    fun onAllUp(): List<TouchpadEmitFrame> {
+    fun onAllUp(timeUs: Long? = null): List<TouchpadEmitFrame> {
         val down = bufferedDown
+        val downTsUs = bufferedDownTsUs
         val wasSent = hasSentLiveTouch
         reset()
         return when {
             down != null -> listOf(
-                TouchpadEmitFrame(down, isTransition = true),
-                TouchpadEmitFrame(emptyList(), isTransition = true)
+                TouchpadEmitFrame(down, isTransition = true, timestampUs = downTsUs),
+                TouchpadEmitFrame(emptyList(), isTransition = true, timestampUs = timeUs)
             )
-            wasSent -> listOf(TouchpadEmitFrame(emptyList(), isTransition = true))
+            wasSent -> listOf(TouchpadEmitFrame(emptyList(), isTransition = true, timestampUs = timeUs))
             else -> emptyList()
         }
     }
 
     @Synchronized
-    fun onCancel(): List<TouchpadEmitFrame> {
+    fun onCancel(timeUs: Long? = null): List<TouchpadEmitFrame> {
         val wasSent = hasSentLiveTouch
         reset()
         return if (wasSent) {
-            listOf(TouchpadEmitFrame(emptyList(), isTransition = true))
+            listOf(TouchpadEmitFrame(emptyList(), isTransition = true, timestampUs = timeUs))
         } else {
             emptyList()
         }

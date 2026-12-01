@@ -39,7 +39,7 @@ import java.util.UUID
 class BluetoothCompanionClient(
     private val context: Context,
     initialLanguage: AppLanguage = AppLanguage.ZH
-) : BaseInputTransport(initialLanguage) {
+) : BaseInputTransport(initialLanguage, context) {
 
     companion object {
         private const val TAG = "BtCompanionClient"
@@ -102,7 +102,9 @@ class BluetoothCompanionClient(
         }
     }
 
-    private val _statusMessage = MutableStateFlow<String?>(AppStrings.forLanguage(initialLanguage).btStatusDisconnected)
+    private val _statusMessage = MutableStateFlow<String?>(
+        AppStrings.forLanguage(initialLanguage, context = context).btStatusDisconnected
+    )
     val statusMessage = _statusMessage.asStateFlow()
 
     private val _isBluetoothEnabled = MutableStateFlow(bluetoothAdapter?.isEnabled == true)
@@ -417,18 +419,12 @@ class BluetoothCompanionClient(
                 synchronized(stateLock) {
                     if (connectionGeneration != connGen) return
                     if (msg.status == "ok") {
-                        msg.unicodeDirectTyping?.let {
-                            _supportsUnicodeDirectTyping.value = it
-                        }
-                        msg.hiResWheel?.let {
-                            _supportsHiResWheel.value = it
-                        }
-                        msg.nativeTouchpad?.let {
-                            _supportsNativeTouchpad.value = it
-                        }
-                        msg.touchpadMax?.takeIf { it in 4000..65535 }?.let {
-                            _nativeTouchpadMaxCoord.value = it
-                        }
+                        applyServerCapabilities(
+                            unicodeDirectTyping = msg.unicodeDirectTyping,
+                            hiResWheel = msg.hiResWheel,
+                            nativeTouchpad = msg.nativeTouchpad,
+                            touchpadMax = msg.touchpadMax
+                        )
                     } else {
                         val serverMsg = msg.message.takeIf { it.isNotBlank() }
                         disconnectLocked(resetStatus = false)
@@ -439,26 +435,27 @@ class BluetoothCompanionClient(
             is ServerMessage.Status -> {
                 synchronized(stateLock) {
                     if (connectionGeneration != connGen) return
-                    msg.unicodeDirectTyping?.let {
-                        _supportsUnicodeDirectTyping.value = it
-                    }
-                    msg.hiResWheel?.let {
-                        _supportsHiResWheel.value = it
-                    }
-                    msg.nativeTouchpad?.let {
-                        _supportsNativeTouchpad.value = it
-                    }
-                    msg.touchpadMax?.takeIf { it in 4000..65535 }?.let {
-                        _nativeTouchpadMaxCoord.value = it
-                    }
-                    msg.version?.let {
-                        _daemonVersion.value = it
-                    }
+                    applyServerCapabilities(
+                        unicodeDirectTyping = msg.unicodeDirectTyping,
+                        hiResWheel = msg.hiResWheel,
+                        nativeTouchpad = msg.nativeTouchpad,
+                        touchpadMax = msg.touchpadMax,
+                        daemonVersion = msg.version
+                    )
                 }
             }
-            is ServerMessage.PasteResult -> {
-                if (msg.status == "busy") {
-                    _pasteQueueBusyEvent.tryEmit(msg.message)
+            is ServerMessage.PasteResult -> emitPasteResult(msg.status, msg.message)
+            is ServerMessage.ClipboardContent -> emitClipboardContent(
+                status = msg.status,
+                content = msg.content,
+                truncated = msg.truncated,
+                message = msg.message
+            )
+            is ServerMessage.Kicked -> {
+                synchronized(stateLock) {
+                    if (connectionGeneration != connGen) return
+                    disconnectLocked(resetStatus = false)
+                    setStatusMessage { it.netErrKickedByPc }
                 }
             }
             ServerMessage.AuthRequired -> {
@@ -681,7 +678,15 @@ class BluetoothCompanionClient(
         return sendRaw(ProtocolPayloads.buildPasteJson(text, enter = enter, mode = mode))
     }
 
-    override fun sendTouchpadFrame(contacts: List<TouchpadContact>, isTransition: Boolean): Boolean {
+    override fun requestPcClipboard(): Boolean {
+        return sendRaw(ProtocolPayloads.buildGetClipboardJson())
+    }
+
+    override fun sendTouchpadFrame(
+        contacts: List<TouchpadContact>,
+        isTransition: Boolean,
+        timestampUs: Long
+    ): Boolean {
         synchronized(stateLock) {
             val signal = wakeSignal
             if (!_isConnected.value || signal == null) return false

@@ -24,6 +24,13 @@ sealed class ServerMessage {
         val status: String,
         val message: String
     ) : ServerMessage()
+    data class ClipboardContent(
+        val status: String,
+        val content: String = "",
+        val truncated: Boolean = false,
+        val message: String = ""
+    ) : ServerMessage()
+    data class Kicked(val reason: String = "") : ServerMessage()
     object AuthRequired : ServerMessage()
 }
 
@@ -39,6 +46,10 @@ object ProtocolPayloads {
 
     fun buildGetStatusJson(): String {
         return """{"type":"get_status"}"""
+    }
+
+    fun buildGetClipboardJson(): String {
+        return """{"type":"get_clipboard"}"""
     }
 
     fun buildPingJson(timestampMs: Long): String {
@@ -76,8 +87,8 @@ object ProtocolPayloads {
         return """{"type":"mouse","dx":$safeDx,"dy":$safeDy,"action":${quoteJson(action)}$wheelField$hwheelField$udpSeqField}"""
     }
 
-    fun buildTouchpadJson(contacts: List<TouchpadContact>): String {
-        val sb = StringBuilder(24 + contacts.size * 14)
+    fun buildTouchpadJson(contacts: List<TouchpadContact>, timestampUs: Long? = null): String {
+        val sb = StringBuilder(32 + contacts.size * 14)
         sb.append("""{"type":"touchpad","c":[""")
         val limit = contacts.size.coerceAtMost(NativeTouchpadMapper.MAX_CONTACTS)
         for (i in 0 until limit) {
@@ -91,7 +102,11 @@ object ProtocolPayloads {
                 .append(c.y.coerceIn(0, 0xFFFF))
                 .append(']')
         }
-        sb.append("]}")
+        sb.append(']')
+        if (timestampUs != null) {
+            sb.append(",\"t\":").append(timestampUs and 0xFFFFFFFFL)
+        }
+        sb.append('}')
         return sb.toString()
     }
 
@@ -167,6 +182,17 @@ object ProtocolPayloads {
                 val status = (obj["status"] as? String).orEmpty()
                 val message = (obj["message"] as? String).orEmpty()
                 ServerMessage.PasteResult(status, message)
+            }
+            "clipboard_content" -> {
+                val status = (obj["status"] as? String).orEmpty()
+                val content = (obj["content"] as? String).orEmpty()
+                val truncated = obj["truncated"] as? Boolean ?: false
+                val message = (obj["message"] as? String).orEmpty()
+                ServerMessage.ClipboardContent(status, content, truncated, message)
+            }
+            "kicked" -> {
+                val reason = (obj["reason"] as? String).orEmpty()
+                ServerMessage.Kicked(reason)
             }
             "auth_required" -> ServerMessage.AuthRequired
             else -> null

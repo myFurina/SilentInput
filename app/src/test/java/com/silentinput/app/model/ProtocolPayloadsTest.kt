@@ -21,6 +21,10 @@ class ProtocolPayloadsTest {
             """{"type":"get_status"}""",
             ProtocolPayloads.buildGetStatusJson()
         )
+        assertEquals(
+            """{"type":"get_clipboard"}""",
+            ProtocolPayloads.buildGetClipboardJson()
+        )
     }
 
     @Test
@@ -143,13 +147,46 @@ class ProtocolPayloadsTest {
             ProtocolPayloads.buildTouchpadJson(emptyList())
         )
         assertEquals(
+            """{"type":"touchpad","c":[[0,4000,14100]],"t":123456}""",
+            ProtocolPayloads.buildTouchpadJson(
+                listOf(TouchpadContact(0, 4000, 14100)),
+                timestampUs = 123456L
+            )
+        )
+        assertEquals(
             ServerMessage.PasteResult("busy", "Input queue full, please slow down."),
             ProtocolPayloads.parseServerMessage("""{"type":"paste_result","status":"busy","message":"Input queue full, please slow down."}""")
+        )
+        assertEquals(
+            ServerMessage.ClipboardContent("ok", "hello\n世界", truncated = false),
+            ProtocolPayloads.parseServerMessage("""{"type":"clipboard_content","status":"ok","content":"hello\n世界","truncated":false}""")
+        )
+        assertEquals(
+            ServerMessage.ClipboardContent("ok", "prefix", truncated = true),
+            ProtocolPayloads.parseServerMessage("""{"type":"clipboard_content","status":"ok","content":"prefix","truncated":true}""")
+        )
+        assertEquals(
+            ServerMessage.ClipboardContent("disabled", "", false, "Clipboard sharing is disabled on PC"),
+            ProtocolPayloads.parseServerMessage("""{"type":"clipboard_content","status":"disabled","message":"Clipboard sharing is disabled on PC"}""")
+        )
+        assertEquals(
+            ServerMessage.Kicked("disconnected_by_host"),
+            ProtocolPayloads.parseServerMessage("""{"type":"kicked","reason":"disconnected_by_host"}""")
         )
         assertEquals(
             ServerMessage.AuthRequired,
             ProtocolPayloads.parseServerMessage("""{"type":"auth_required"}""")
         )
         assertNull(ProtocolPayloads.parseServerMessage("not json"))
+    }
+
+    @Test
+    fun `clipboardPull strings are populated in ZH and EN`() {
+        assertFalse(AppStrings.ZH.clipboardPull.pullBtn.isBlank())
+        assertFalse(AppStrings.EN.clipboardPull.pullBtn.isBlank())
+        assertFalse(AppStrings.ZH.clipboardPull.statusTruncated(1024).isBlank())
+        assertFalse(AppStrings.EN.clipboardPull.statusComplete(42, 3).isBlank())
+        assertFalse(AppStrings.ZH.netErrKickedByPc.isBlank())
+        assertFalse(AppStrings.EN.netErrKickedByPc.isBlank())
     }
 }

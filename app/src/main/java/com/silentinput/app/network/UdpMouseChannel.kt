@@ -28,12 +28,14 @@ object UdpMouseCodec {
     const val PKT_PROBE_ACK: Byte = 0x02
     const val PKT_MOUSE_MOVE: Byte = 0x03
     const val PKT_TOUCHPAD: Byte = 0x04
+    const val PKT_TOUCH_ACK: Byte = 0x05
 
     const val HEADER_LEN: Int = 20
     const val MOVE_PAYLOAD_LEN: Int = 8
     const val MOVE_FEC_PAYLOAD_LEN: Int = MOVE_PAYLOAD_LEN * 3
     const val MAX_TOUCHPAD_CONTACTS: Int = 5
-    const val TOUCHPAD_MAX_PAYLOAD_LEN: Int = 1 + MAX_TOUCHPAD_CONTACTS * 6
+    const val TOUCHPAD_TS_LEN: Int = 4
+    const val TOUCHPAD_MAX_PAYLOAD_LEN: Int = 1 + MAX_TOUCHPAD_CONTACTS * 6 + TOUCHPAD_TS_LEN
     const val GCM_TAG_BITS: Int = 128
     const val GCM_TAG_LEN: Int = 16
     const val NONCE_LEN: Int = 12
@@ -211,7 +213,11 @@ object UdpMouseCodec {
         return HEADER_LEN + written
     }
 
-    fun writeTouchpadPayloadInto(out: ByteArray, contacts: List<TouchpadContact>): Int {
+    fun writeTouchpadPayloadInto(
+        out: ByteArray,
+        contacts: List<TouchpadContact>,
+        timestampUs: Long? = null
+    ): Int {
         val count = contacts.size.coerceAtMost(MAX_TOUCHPAD_CONTACTS)
         out[0] = count.toByte()
         for (i in 0 until count) {
@@ -221,7 +227,12 @@ object UdpMouseCodec {
             putShortBE(out, off + 2, c.x.coerceIn(0, 0xFFFF))
             putShortBE(out, off + 4, c.y.coerceIn(0, 0xFFFF))
         }
-        return 1 + count * 6
+        val baseLen = 1 + count * 6
+        if (timestampUs != null) {
+            putIntBE(out, baseLen, timestampUs.toInt())
+            return baseLen + TOUCHPAD_TS_LEN
+        }
+        return baseLen
     }
 
     /**
@@ -236,9 +247,10 @@ object UdpMouseCodec {
         payloadScratch: ByteArray,
         nonceScratch: ByteArray,
         wireOut: ByteArray,
-        cipher: Cipher
+        cipher: Cipher,
+        timestampUs: Long? = null
     ): Int {
-        val payloadLen = writeTouchpadPayloadInto(payloadScratch, contacts)
+        val payloadLen = writeTouchpadPayloadInto(payloadScratch, contacts, timestampUs)
         writeHeaderInto(wireOut, PKT_TOUCHPAD, sessionId, seq)
         writeNonceInto(nonceScratch, dir, seq)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, nonceScratch))
@@ -357,8 +369,16 @@ class UdpMouseChannel(
         private const val FEC_MAX_AGE_NS = 100_000_000L
         private const val MAX_MISSED_KEEPALIVES = 2
         private const val LIFTOFF_REPEAT_DELAY_NS = 15_000_000L
+        private const val TRANSITION_REPEAT_DELAY_NS = 6_000_000L
         private const val MAX_PENDING_TOUCH_TRANSITIONS = 8
+        private const val TOUCHPAD_MOVE_MIN_INTERVAL_NS = 7_500_000L
     }
+
+    private data class QueuedTouchpadFrame(
+        val contacts: List<TouchpadContact>,
+        val timestampUs: Long,
+        val isTransition: Boolean
+    )
 
     @Volatile
     var isReady: Boolean = false
@@ -380,6 +400,17 @@ class UdpMouseChannel(
     @Volatile
     private var workerThread: Thread? = null
 
+    @Volatile
+    private var rxThread: Thread? = null
+
+    @Volatile
+    private var expectedKeepaliveTag: Int = 0
+
+    private val keepaliveAcked = AtomicBoolean(false)
+
+    @Volatile
+    private var rxPortUnreachable: Boolean = false
+
     private val pendingLock = Any()
     private var pendingDx: Int = 0
     private var pendingDy: Int = 0
@@ -387,8 +418,8 @@ class UdpMouseChannel(
     private var pendingHWheel: Int = 0
     private var pendingWheelIsHiRes: Boolean = false
     private var latestMoveSeq: Long = 0L
-    private val pendingTouchTransitions = ArrayDeque<List<TouchpadContact>>()
-    private var pendingTouchMove: List<TouchpadContact>? = null
+    private val pendingTouchTransitions = ArrayDeque<QueuedTouchpadFrame>()
+    private var pendingTouchMove: QueuedTouchpadFrame? = null
 
     fun start() {
         val thread = synchronized(lifecycleLock) {
@@ -435,11 +466,16 @@ class UdpMouseChannel(
      * Multi-touch touchpad snapshot transmission: transitions (pointer down/up/liftoff) are
      * preserved in order while consecutive moves coalesce to the newest coordinate snapshot.
      */
-    fun enqueueTouchpadFrame(contacts: List<TouchpadContact>, isTransition: Boolean) {
+    fun enqueueTouchpadFrame(
+        contacts: List<TouchpadContact>,
+        isTransition: Boolean,
+        timestampUs: Long = System.nanoTime() / 1_000L
+    ) {
         if (closed || !isReady) return
+        val queued = QueuedTouchpadFrame(contacts, timestampUs, isTransition)
         synchronized(pendingLock) {
             if (!isTransition) {
-                pendingTouchMove = contacts
+                pendingTouchMove = queued
             } else {
                 val staleMove = pendingTouchMove
                 pendingTouchMove = null
@@ -447,14 +483,14 @@ class UdpMouseChannel(
                     pendingTouchTransitions.addLast(staleMove)
                 }
                 while (pendingTouchTransitions.size >= MAX_PENDING_TOUCH_TRANSITIONS) {
-                    val dropIdx = pendingTouchTransitions.indexOfFirst { it.isNotEmpty() }
+                    val dropIdx = pendingTouchTransitions.indexOfFirst { it.contacts.isNotEmpty() }
                     if (dropIdx >= 0) {
                         pendingTouchTransitions.removeAt(dropIdx)
                     } else {
                         pendingTouchTransitions.removeFirst()
                     }
                 }
-                pendingTouchTransitions.addLast(contacts)
+                pendingTouchTransitions.addLast(queued)
             }
         }
         LockSupport.unpark(workerThread)
@@ -626,6 +662,77 @@ class UdpMouseChannel(
             onReadyChanged(true)
             Log.i(TAG, "UDP low-latency mouse channel active for $host:$port")
 
+            // Drain server responses (`PKT_TOUCH_ACK` Wi-Fi keep-awake & `PKT_PROBE_ACK`) on a dedicated
+            // blocking RX thread so the TX loop never stalls on `soTimeout` polls or drops ACKs under burst load.
+            try {
+                activeSocket.soTimeout = 0
+            } catch (_: Exception) {}
+            val readerThread = Thread({
+                val rxCipher = try {
+                    Cipher.getInstance("AES/GCM/NoPadding")
+                } catch (_: Exception) {
+                    return@Thread
+                }
+                val rxBuf = ByteArray(128)
+                val rxPacket = DatagramPacket(rxBuf, rxBuf.size)
+                while (!closed) {
+                    try {
+                        rxPacket.setData(rxBuf, 0, rxBuf.size)
+                        activeSocket.receive(rxPacket)
+                        val rxLen = rxPacket.length
+                        if (rxLen < UdpMouseCodec.HEADER_LEN + UdpMouseCodec.GCM_TAG_LEN) {
+                            continue
+                        }
+                        if (rxBuf[0] != UdpMouseCodec.MAGIC_0 ||
+                            rxBuf[1] != UdpMouseCodec.MAGIC_1 ||
+                            rxBuf[2] != UdpMouseCodec.VERSION
+                        ) {
+                            continue
+                        }
+                        when (rxBuf[3]) {
+                            UdpMouseCodec.PKT_TOUCH_ACK -> {
+                                // Fast-path drain: PC-to-phone keep-awake ACK; no decrypt needed on every packet.
+                                continue
+                            }
+                            UdpMouseCodec.PKT_PROBE_ACK -> {
+                                val pt = UdpMouseCodec.openPacket(
+                                    secretKey = secretKey,
+                                    expectedSessionId = sessionId,
+                                    expectedDir = UdpMouseCodec.DIR_SERVER_TO_CLIENT,
+                                    expectedPktType = UdpMouseCodec.PKT_PROBE_ACK,
+                                    packet = rxBuf,
+                                    length = rxLen,
+                                    cipher = rxCipher
+                                )
+                                if (pt != null && pt.size >= 4) {
+                                    val echoedTag = ((pt[0].toInt() and 0xFF) shl 24) or
+                                        ((pt[1].toInt() and 0xFF) shl 16) or
+                                        ((pt[2].toInt() and 0xFF) shl 8) or
+                                        (pt[3].toInt() and 0xFF)
+                                    if (echoedTag == expectedKeepaliveTag) {
+                                        keepaliveAcked.set(true)
+                                        LockSupport.unpark(workerThread)
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_: PortUnreachableException) {
+                        if (!closed) {
+                            rxPortUnreachable = true
+                            LockSupport.unpark(workerThread)
+                        }
+                        break
+                    } catch (_: Exception) {
+                        if (closed) break
+                    }
+                }
+            }, "SilentInput-UDP-Rx").apply {
+                isDaemon = true
+                priority = Thread.MAX_PRIORITY.coerceAtMost(Thread.NORM_PRIORITY + 1)
+            }
+            rxThread = readerThread
+            readerThread.start()
+
             // Phase 2: Dedicated zero-allocation send loop over connected UDP socket with bounded-age 2-frame FEC tail + blackhole probe
             val payloadScratch = ByteArray(maxOf(UdpMouseCodec.MOVE_FEC_PAYLOAD_LEN, UdpMouseCodec.TOUCHPAD_MAX_PAYLOAD_LEN))
             val nonceScratch = ByteArray(UdpMouseCodec.NONCE_LEN)
@@ -659,97 +766,35 @@ class UdpMouseChannel(
             var keepaliveTag = 0
             var missedKeepalives = 0
             var liftoffRepeatDeadlineNs = 0L
+            var pendingTransitionRepeat: QueuedTouchpadFrame? = null
+            var transitionRepeatDeadlineNs = 0L
+            var lastTouchMoveSentNs = 0L
 
             while (!closed) {
                 val nowLoopNs = System.nanoTime()
-                if (keepaliveInFlight) {
-                    var acked = false
-                    try {
-                        activeSocket.soTimeout = 1
-                        while (!closed) {
-                            recvPacket.setData(recvBuf, 0, recvBuf.size)
-                            activeSocket.receive(recvPacket)
-                            val pt = UdpMouseCodec.openPacket(
-                                secretKey = secretKey,
-                                expectedSessionId = sessionId,
-                                expectedDir = UdpMouseCodec.DIR_SERVER_TO_CLIENT,
-                                expectedPktType = UdpMouseCodec.PKT_PROBE_ACK,
-                                packet = recvBuf,
-                                length = recvPacket.length,
-                                cipher = cipher
-                            )
-                            if (pt != null && pt.size >= 4) {
-                                val echoedTag = ((pt[0].toInt() and 0xFF) shl 24) or
-                                    ((pt[1].toInt() and 0xFF) shl 16) or
-                                    ((pt[2].toInt() and 0xFF) shl 8) or
-                                    (pt[3].toInt() and 0xFF)
-                                if (echoedTag == keepaliveTag) {
-                                    acked = true
-                                    break
-                                }
-                            }
-                        }
-                    } catch (_: SocketTimeoutException) {
-                        // No pending ACK yet
-                    } catch (e: PortUnreachableException) {
-                        Log.i(TAG, "UDP port became unreachable for $host:$port; falling back to WebSocket")
-                        break
-                    } catch (_: Exception) {
-                        // Ignore transient receive errors while keepalive timer tracks blackhole
-                    }
-
-                    if (acked) {
-                        keepaliveInFlight = false
-                        missedKeepalives = 0
-                        lastAckNs = System.nanoTime()
-                    } else if ((nowLoopNs - keepaliveSentNs) >= keepaliveTimeoutNs) {
-                        keepaliveInFlight = false
-                        missedKeepalives++
-                        if (missedKeepalives >= MAX_MISSED_KEEPALIVES) {
-                            Log.w(TAG, "UDP channel blackholed for $host:$port; falling back to WebSocket")
-                            break
-                        }
-                    }
-                }
-
-                if (!keepaliveInFlight && lastHadActivity && (nowLoopNs - lastAckNs) >= keepaliveIntervalNs) {
-                    try {
-                        keepaliveTag = keepaliveRandom.nextInt()
-                        val kaPayload = UdpMouseCodec.encodeProbePayload(keepaliveTag)
-                        val kaSeq = seqCounter.incrementAndGet()
-                        val kaWire = UdpMouseCodec.sealPacket(
-                            secretKey = secretKey,
-                            pktType = UdpMouseCodec.PKT_PROBE,
-                            sessionId = sessionId,
-                            dir = UdpMouseCodec.DIR_CLIENT_TO_SERVER,
-                            seq = kaSeq,
-                            plaintext = kaPayload,
-                            cipher = cipher
-                        )
-                        activeSocket.send(DatagramPacket(kaWire, kaWire.size))
-                        keepaliveInFlight = true
-                        keepaliveSentNs = nowLoopNs
-                    } catch (e: Exception) {
-                        if (!closed) {
-                            Log.w(TAG, "UDP keepalive send failed; falling back to WebSocket: ${e.message}")
-                        }
-                        break
-                    }
-                }
-
-                var touchFrame: List<TouchpadContact>? = null
+                var touchFrame: QueuedTouchpadFrame? = null
+                var touchMoveDeadlineNs = 0L
                 synchronized(pendingLock) {
                     val transition = pendingTouchTransitions.removeFirstOrNull()
                     if (transition != null) {
                         touchFrame = transition
-                    } else if (pendingTouchMove != null) {
-                        touchFrame = pendingTouchMove
-                        pendingTouchMove = null
+                    } else {
+                        val pendingMove = pendingTouchMove
+                        if (pendingMove != null) {
+                            if (lastTouchMoveSentNs == 0L || (nowLoopNs - lastTouchMoveSentNs) >= TOUCHPAD_MOVE_MIN_INTERVAL_NS) {
+                                touchFrame = pendingMove
+                                pendingTouchMove = null
+                            } else {
+                                touchMoveDeadlineNs = lastTouchMoveSentNs + TOUCHPAD_MOVE_MIN_INTERVAL_NS
+                            }
+                        }
                     }
                 }
                 val frame = touchFrame
                 if (frame != null) {
                     lastHadActivity = true
+                    pendingTransitionRepeat = null
+                    transitionRepeatDeadlineNs = 0L
                     try {
                         val seq = seqCounter.incrementAndGet()
                         val totalLen = UdpMouseCodec.sealTouchpadInto(
@@ -757,23 +802,30 @@ class UdpMouseChannel(
                             sessionId = sessionId,
                             dir = UdpMouseCodec.DIR_CLIENT_TO_SERVER,
                             seq = seq,
-                            contacts = frame,
+                            contacts = frame.contacts,
                             payloadScratch = payloadScratch,
                             nonceScratch = nonceScratch,
                             wireOut = wireBuf,
-                            cipher = cipher
+                            cipher = cipher,
+                            timestampUs = frame.timestampUs
                         )
                         sendPacket.setLength(totalLen)
                         activeSocket.send(sendPacket)
+                        val sentAtNs = System.nanoTime()
+                        lastTouchMoveSentNs = if (frame.contacts.isEmpty()) 0L else sentAtNs
                         synchronized(pendingLock) {
                             if (seq > latestMoveSeq) {
                                 latestMoveSeq = seq
                             }
                         }
-                        liftoffRepeatDeadlineNs = if (frame.isEmpty()) {
-                            System.nanoTime() + LIFTOFF_REPEAT_DELAY_NS
+                        if (frame.contacts.isEmpty()) {
+                            liftoffRepeatDeadlineNs = sentAtNs + LIFTOFF_REPEAT_DELAY_NS
                         } else {
-                            0L
+                            liftoffRepeatDeadlineNs = 0L
+                            if (frame.isTransition) {
+                                pendingTransitionRepeat = frame
+                                transitionRepeatDeadlineNs = sentAtNs + TRANSITION_REPEAT_DELAY_NS
+                            }
                         }
                     } catch (e: Exception) {
                         if (!closed) {
@@ -782,6 +834,43 @@ class UdpMouseChannel(
                         break
                     }
                     continue
+                }
+
+                if (transitionRepeatDeadlineNs != 0L && nowLoopNs >= transitionRepeatDeadlineNs) {
+                    val repeatFrame = pendingTransitionRepeat
+                    pendingTransitionRepeat = null
+                    transitionRepeatDeadlineNs = 0L
+                    if (repeatFrame != null) {
+                        lastHadActivity = true
+                        try {
+                            val seq = seqCounter.incrementAndGet()
+                            val totalLen = UdpMouseCodec.sealTouchpadInto(
+                                secretKey = secretKey,
+                                sessionId = sessionId,
+                                dir = UdpMouseCodec.DIR_CLIENT_TO_SERVER,
+                                seq = seq,
+                                contacts = repeatFrame.contacts,
+                                payloadScratch = payloadScratch,
+                                nonceScratch = nonceScratch,
+                                wireOut = wireBuf,
+                                cipher = cipher,
+                                timestampUs = repeatFrame.timestampUs
+                            )
+                            sendPacket.setLength(totalLen)
+                            activeSocket.send(sendPacket)
+                            synchronized(pendingLock) {
+                                if (seq > latestMoveSeq) {
+                                    latestMoveSeq = seq
+                                }
+                            }
+                        } catch (e: Exception) {
+                            if (!closed) {
+                                Log.w(TAG, "UDP transition repeat error; falling back to WebSocket: ${e.message}")
+                            }
+                            break
+                        }
+                        continue
+                    }
                 }
 
                 if (liftoffRepeatDeadlineNs != 0L && nowLoopNs >= liftoffRepeatDeadlineNs) {
@@ -798,7 +887,8 @@ class UdpMouseChannel(
                             payloadScratch = payloadScratch,
                             nonceScratch = nonceScratch,
                             wireOut = wireBuf,
-                            cipher = cipher
+                            cipher = cipher,
+                            timestampUs = System.nanoTime() / 1_000L
                         )
                         sendPacket.setLength(totalLen)
                         activeSocket.send(sendPacket)
@@ -841,6 +931,54 @@ class UdpMouseChannel(
                     }
                 }
                 if (dx == 0 && dy == 0 && wheel == 0) {
+                    val nowIdleNs = System.nanoTime()
+                    if (rxPortUnreachable) {
+                        Log.i(TAG, "UDP port became unreachable for $host:$port; falling back to WebSocket")
+                        break
+                    }
+                    if (keepaliveInFlight) {
+                        val acked = keepaliveAcked.getAndSet(false)
+                        if (acked) {
+                            keepaliveInFlight = false
+                            missedKeepalives = 0
+                            lastAckNs = System.nanoTime()
+                        } else if ((nowIdleNs - keepaliveSentNs) >= keepaliveTimeoutNs) {
+                            keepaliveInFlight = false
+                            missedKeepalives++
+                            if (missedKeepalives >= MAX_MISSED_KEEPALIVES) {
+                                Log.w(TAG, "UDP channel blackholed for $host:$port; falling back to WebSocket")
+                                break
+                            }
+                        }
+                    }
+
+                    if (!keepaliveInFlight && lastHadActivity && (nowIdleNs - lastAckNs) >= keepaliveIntervalNs) {
+                        try {
+                            keepaliveTag = keepaliveRandom.nextInt()
+                            expectedKeepaliveTag = keepaliveTag
+                            keepaliveAcked.set(false)
+                            val kaPayload = UdpMouseCodec.encodeProbePayload(keepaliveTag)
+                            val kaSeq = seqCounter.incrementAndGet()
+                            val kaWire = UdpMouseCodec.sealPacket(
+                                secretKey = secretKey,
+                                pktType = UdpMouseCodec.PKT_PROBE,
+                                sessionId = sessionId,
+                                dir = UdpMouseCodec.DIR_CLIENT_TO_SERVER,
+                                seq = kaSeq,
+                                plaintext = kaPayload,
+                                cipher = cipher
+                            )
+                            activeSocket.send(DatagramPacket(kaWire, kaWire.size))
+                            keepaliveInFlight = true
+                            keepaliveSentNs = System.nanoTime()
+                        } catch (e: Exception) {
+                            if (!closed) {
+                                Log.w(TAG, "UDP keepalive send failed; falling back to WebSocket: ${e.message}")
+                            }
+                            break
+                        }
+                    }
+
                     var sleepNs = if (keepaliveInFlight) {
                         minOf(idleParkNs, 15_000_000L)
                     } else {
@@ -848,6 +986,14 @@ class UdpMouseChannel(
                     }
                     if (liftoffRepeatDeadlineNs != 0L) {
                         val remNs = (liftoffRepeatDeadlineNs - System.nanoTime()).coerceAtLeast(1_000_000L)
+                        sleepNs = minOf(sleepNs, remNs)
+                    }
+                    if (transitionRepeatDeadlineNs != 0L) {
+                        val remNs = (transitionRepeatDeadlineNs - System.nanoTime()).coerceAtLeast(500_000L)
+                        sleepNs = minOf(sleepNs, remNs)
+                    }
+                    if (touchMoveDeadlineNs != 0L) {
+                        val remNs = (touchMoveDeadlineNs - System.nanoTime()).coerceAtLeast(500_000L)
                         sleepNs = minOf(sleepNs, remNs)
                     }
                     LockSupport.parkNanos(sleepNs)
@@ -923,6 +1069,7 @@ class UdpMouseChannel(
                 }
             }
         } finally {
+            rxThread = null
             try {
                 localSocket?.close()
             } catch (_: Exception) {}

@@ -339,13 +339,172 @@ class UdpMouseChannelTest {
             assertTrue(awaitCondition { channel.isReady })
 
             // Rapid tap: down + empty liftoff queued in immediate succession must preserve both + 15ms safety repeat
-            channel.enqueueTouchpadFrame(listOf(TouchpadContact(0, 4000, 4000)), isTransition = true)
-            channel.enqueueTouchpadFrame(emptyList(), isTransition = true)
+            // and include 4-byte trailing sampling timestamp on every PKT_TOUCHPAD payload
+            val tsUs = 0x11223344L
+            channel.enqueueTouchpadFrame(
+                listOf(TouchpadContact(0, 4000, 4000)),
+                isTransition = true,
+                timestampUs = tsUs
+            )
+            channel.enqueueTouchpadFrame(
+                emptyList(),
+                isTransition = true,
+                timestampUs = tsUs + 4_000L
+            )
 
             assertTrue(awaitCondition { receivedTouchPayloads.size >= 3 })
+            assertEquals(1 + 6 + 4, receivedTouchPayloads[0].size)
             assertEquals(1, receivedTouchPayloads[0][0].toInt() and 0xFF)
+            assertEquals(
+                tsUs.toInt(),
+                ByteBuffer.wrap(receivedTouchPayloads[0], 7, 4).order(ByteOrder.BIG_ENDIAN).int
+            )
+            assertEquals(1 + 4, receivedTouchPayloads[1].size)
             assertEquals(0, receivedTouchPayloads[1][0].toInt() and 0xFF)
+            assertEquals(1 + 4, receivedTouchPayloads[2].size)
             assertEquals(0, receivedTouchPayloads[2][0].toInt() and 0xFF)
+
+            // Burst of continuous moves coalesces cleanly and delivers newest coordinate + timestamp
+            receivedTouchPayloads.clear()
+            channel.enqueueTouchpadFrame(
+                listOf(TouchpadContact(0, 4100, 4100)),
+                isTransition = false,
+                timestampUs = tsUs + 10_000L
+            )
+            channel.enqueueTouchpadFrame(
+                listOf(TouchpadContact(0, 4200, 4200)),
+                isTransition = false,
+                timestampUs = tsUs + 12_000L
+            )
+            assertTrue(awaitCondition {
+                receivedTouchPayloads.any { pt ->
+                    pt.size == 11 &&
+                        ByteBuffer.wrap(pt, 3, 2).order(ByteOrder.BIG_ENDIAN).short.toInt() == 4200
+                }
+            })
+
+            // Non-empty transition held still receives 6ms safety repeat packet with identical timestamp
+            receivedTouchPayloads.clear()
+            channel.enqueueTouchpadFrame(
+                listOf(TouchpadContact(0, 5000, 5000), TouchpadContact(1, 5600, 5000)),
+                isTransition = true,
+                timestampUs = tsUs + 40_000L
+            )
+            assertTrue(awaitCondition {
+                receivedTouchPayloads.count { pt ->
+                    pt.size == 1 + 2 * 6 + 4 && (pt[0].toInt() and 0xFF) == 2
+                } >= 2
+            })
+        } finally {
+            running.set(false)
+            channel.close()
+            serverSock.close()
+            srvThread.join(500)
+        }
+    }
+
+    @Test
+    fun `udp mouse channel drains PKT_TOUCH_ACK without stalling sends or breaking keepalive`() {
+        val key = UdpMouseCodec.decodeAes256Key("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")!!
+        val sessionId = 0x4455667788990011L
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        serverSock.soTimeout = 500
+        val receivedTouchPayloads = CopyOnWriteArrayList<ByteArray>()
+        val probeCount = AtomicLong(0L)
+        val running = AtomicBoolean(true)
+        var serverSeq = 0L
+
+        val srvThread = Thread {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            val buf = ByteArray(256)
+            val pkt = DatagramPacket(buf, buf.size)
+            while (running.get()) {
+                try {
+                    pkt.setData(buf, 0, buf.size)
+                    serverSock.receive(pkt)
+                    val data = buf.copyOf(pkt.length)
+                    when (data.getOrNull(3)) {
+                        UdpMouseCodec.PKT_PROBE -> {
+                            val pt = UdpMouseCodec.openPacket(
+                                secretKey = key,
+                                expectedSessionId = sessionId,
+                                expectedDir = UdpMouseCodec.DIR_CLIENT_TO_SERVER,
+                                expectedPktType = UdpMouseCodec.PKT_PROBE,
+                                packet = data,
+                                cipher = cipher
+                            )
+                            if (pt != null) {
+                                probeCount.incrementAndGet()
+                                serverSeq++
+                                val ack = UdpMouseCodec.sealPacket(
+                                    secretKey = key,
+                                    pktType = UdpMouseCodec.PKT_PROBE_ACK,
+                                    sessionId = sessionId,
+                                    dir = UdpMouseCodec.DIR_SERVER_TO_CLIENT,
+                                    seq = serverSeq,
+                                    plaintext = pt,
+                                    cipher = cipher
+                                )
+                                serverSock.send(DatagramPacket(ack, ack.size, pkt.address, pkt.port))
+                            }
+                        }
+                        UdpMouseCodec.PKT_TOUCHPAD -> {
+                            val pt = UdpMouseCodec.openPacket(
+                                secretKey = key,
+                                expectedSessionId = sessionId,
+                                expectedDir = UdpMouseCodec.DIR_CLIENT_TO_SERVER,
+                                expectedPktType = UdpMouseCodec.PKT_TOUCHPAD,
+                                packet = data,
+                                cipher = cipher
+                            )
+                            if (pt != null) {
+                                receivedTouchPayloads.add(pt)
+                                repeat(2) {
+                                    serverSeq++
+                                    val touchAck = UdpMouseCodec.sealPacket(
+                                        secretKey = key,
+                                        pktType = UdpMouseCodec.PKT_TOUCH_ACK,
+                                        sessionId = sessionId,
+                                        dir = UdpMouseCodec.DIR_SERVER_TO_CLIENT,
+                                        seq = serverSeq,
+                                        plaintext = ByteArray(0),
+                                        cipher = cipher
+                                    )
+                                    serverSock.send(DatagramPacket(touchAck, touchAck.size, pkt.address, pkt.port))
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }.apply { isDaemon = true; start() }
+
+        val channel = UdpMouseChannel(
+            host = "127.0.0.1",
+            port = serverSock.localPort,
+            sessionId = sessionId,
+            secretKey = key,
+            keepaliveIntervalMs = 60L,
+            keepaliveTimeoutMs = 150L
+        )
+        try {
+            channel.start()
+            assertTrue(awaitCondition { channel.isReady })
+
+            for (i in 1..6) {
+                channel.enqueueTouchpadFrame(
+                    listOf(TouchpadContact(0, 3000 + i * 100, 4000)),
+                    isTransition = (i == 1),
+                    timestampUs = i * 8_000L
+                )
+                Thread.sleep(10)
+            }
+            assertTrue(awaitCondition { receivedTouchPayloads.size >= 4 })
+
+            // Verify keepalive ACK still works over dedicated RX thread after PKT_TOUCH_ACK traffic
+            val probesBefore = probeCount.get()
+            assertTrue(awaitCondition(timeoutMs = 1000L) { probeCount.get() >= probesBefore + 2 })
+            assertTrue(channel.isReady)
         } finally {
             running.set(false)
             channel.close()

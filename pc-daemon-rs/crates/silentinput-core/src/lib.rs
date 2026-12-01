@@ -1,12 +1,14 @@
 pub mod acl;
 pub mod certs;
 pub mod config;
+pub mod control;
 pub mod i18n;
 pub mod keymap;
 pub mod logs;
 pub mod pairing;
 pub mod paths;
 pub mod process;
+pub mod touchpad;
 
 #[cfg(test)]
 mod tests {
@@ -20,10 +22,11 @@ mod tests {
     use std::time::Duration;
 
     use crate::acl::{
-        find_invalid_ip_patterns, get_bind_addresses, is_ip_allowed, match_ip_pattern,
-        validate_ip_pattern,
+        add_permanent_blacklist_ip, find_invalid_ip_patterns, get_bind_addresses, is_ip_allowed,
+        match_ip_pattern, remove_permanent_blacklist_ip, validate_ip_pattern,
     };
     use crate::certs::{self, ensure_certificates_at};
+    use crate::i18n::Locale;
     use crate::pairing;
     use crate::config::{
         constant_time_token_eq, encode_base64_std, generate_pairing_token, generate_token_hex,
@@ -32,9 +35,12 @@ mod tests {
     };
     use crate::keymap::{
         all_registered_keys, build_key_map, build_wtype_args, build_xdotool_args,
-        clipboard_candidates_for_session, clipboard_read_candidates_for_session,
+        clipboard_candidates_for_session, clipboard_clear_candidates_for_session,
+        clipboard_list_types_candidates_for_session, clipboard_read_candidates_for_session,
+        clipboard_read_typed_candidates_for_session, clipboard_write_typed_candidates_for_session,
         detect_x11_display_in, find_xauthority_in, has_graphical_session_in, lookup_char,
-        normalize_line_endings, resolve_key_combination,
+        normalize_line_endings, resolve_key_combination, select_clipboard_backup_mime,
+        BackupMimeTarget,
     };
     use crate::logs::{
         parse_short_unix_timestamp_secs, read_log_tail_from_file, should_prefer_log_file,
@@ -57,10 +63,14 @@ mod tests {
         assert!(cfg.enable_tls);
         assert!(cfg.allow_usb_unauthenticated);
         assert!(cfg.restore_clipboard);
+        assert!(cfg.allow_clipboard_read);
+        assert!(cfg.enable_udp_mouse);
         assert_eq!(cfg.access_control_mode, "localhost_only");
         assert_eq!(cfg.token_expire_mode, "1h");
         assert_eq!(cfg.gui_language, "system");
         assert_eq!(cfg.gui_theme, "system");
+        assert_eq!(cfg.gui_light_theme_preset, "default_light");
+        assert_eq!(cfg.gui_dark_theme_preset, "default_dark");
 
         let dir_mode = fs::metadata(&paths.config_dir)
             .unwrap()
@@ -187,6 +197,52 @@ mod tests {
     }
 
     #[test]
+    fn acl_blacklist_overrides_whitelist_and_all() {
+        let wl_with_deny = SilentInputConfig {
+            access_control_mode: "whitelist".to_string(),
+            whitelist: vec!["192.168.*".to_string()],
+            blacklist: vec!["192.168.1.50".to_string(), "127.0.0.1".to_string()],
+            ..SilentInputConfig::default()
+        };
+        assert!(is_ip_allowed("192.168.1.10", &wl_with_deny));
+        assert!(!is_ip_allowed("192.168.1.50", &wl_with_deny));
+        assert!(!is_ip_allowed("::ffff:192.168.1.50", &wl_with_deny));
+        assert!(is_ip_allowed("127.0.0.1", &wl_with_deny));
+        assert!(is_ip_allowed("::1", &wl_with_deny));
+
+        let all_with_deny = SilentInputConfig {
+            access_control_mode: "all".to_string(),
+            blacklist: vec!["10.0.0.5".to_string()],
+            ..SilentInputConfig::default()
+        };
+        assert!(is_ip_allowed("192.168.1.50", &all_with_deny));
+        assert!(!is_ip_allowed("10.0.0.5", &all_with_deny));
+        assert!(is_ip_allowed("127.0.0.1", &all_with_deny));
+
+        let bl_mode = SilentInputConfig {
+            access_control_mode: "blacklist".to_string(),
+            blacklist: vec!["10.0.0.*".to_string()],
+            ..SilentInputConfig::default()
+        };
+        assert!(!is_ip_allowed("10.0.0.9", &bl_mode));
+        assert!(is_ip_allowed("192.168.1.50", &bl_mode));
+    }
+
+    #[test]
+    fn permanent_blacklist_helpers_deduplicate_and_protect_localhost() {
+        let mut bl = Vec::new();
+        assert!(add_permanent_blacklist_ip(&mut bl, "::ffff:192.168.1.50").unwrap());
+        assert_eq!(bl, vec!["192.168.1.50"]);
+        assert!(!add_permanent_blacklist_ip(&mut bl, "192.168.1.50").unwrap());
+        assert!(add_permanent_blacklist_ip(&mut bl, "127.0.0.1").is_err());
+        assert!(add_permanent_blacklist_ip(&mut bl, "::1").is_err());
+        assert!(add_permanent_blacklist_ip(&mut bl, "not-an-ip").is_err());
+        assert!(remove_permanent_blacklist_ip(&mut bl, "::ffff:192.168.1.50"));
+        assert!(bl.is_empty());
+        assert!(!remove_permanent_blacklist_ip(&mut bl, "192.168.1.50"));
+    }
+
+    #[test]
     fn token_constant_time_and_status_strings() {
         let legacy = generate_token_hex(4);
         assert_eq!(legacy.len(), 8);
@@ -271,18 +327,20 @@ mod tests {
             token_expire_mode: "never".to_string(),
             ..SilentInputConfig::default()
         };
-        assert_eq!(get_token_status_text_at(&never_cfg, false, 1000.0), "Never expires");
-        assert_eq!(get_token_status_text_at(&never_cfg, true, 1000.0), "永不过期");
+        assert_eq!(get_token_status_text_at(&never_cfg, Locale::En, 1000.0), "Never expires");
+        assert_eq!(get_token_status_text_at(&never_cfg, Locale::ZhHans, 1000.0), "永不过期");
+        assert_eq!(get_token_status_text_at(&never_cfg, Locale::ZhHant, 1000.0), "永不過期");
+        assert_eq!(get_token_status_text_at(&never_cfg, Locale::Pl, 1000.0), "Bez wygasania");
 
         let mut h1 = SilentInputConfig {
             token_expire_mode: "1h".to_string(),
             token_created_at: 4900.0,
             ..SilentInputConfig::default()
         };
-        assert_eq!(get_token_status_text_at(&h1, false, 5000.0), "1h (58m left)");
+        assert_eq!(get_token_status_text_at(&h1, Locale::En, 5000.0), "1h (58m left)");
         h1.token_created_at = 100.0;
         assert_eq!(
-            get_token_status_text_at(&h1, false, 5000.0),
+            get_token_status_text_at(&h1, Locale::En, 5000.0),
             "1h (expired, rotates on next connect)"
         );
     }
@@ -391,6 +449,56 @@ mod tests {
             vec!["wl-paste", "xclip", "xsel"]
         );
 
+        assert_eq!(
+            clipboard_clear_candidates_for_session(true, true),
+            vec![
+                ("wl-copy", vec!["--clear"]),
+                ("xsel", vec!["--clipboard", "--clear"]),
+                ("xclip", vec!["-in", "-selection", "clipboard"]),
+            ]
+        );
+        assert_eq!(
+            clipboard_list_types_candidates_for_session(true, false),
+            vec![("wl-paste", vec!["--list-types"])]
+        );
+        assert!(clipboard_write_typed_candidates_for_session(true, false, "--bad").is_none());
+        assert!(clipboard_read_typed_candidates_for_session(true, false, "bad mime").is_none());
+        assert_eq!(
+            clipboard_write_typed_candidates_for_session(true, false, "image/png"),
+            Some(vec![("wl-copy", vec!["--type".into(), "image/png".into()])])
+        );
+
+        assert_eq!(select_clipboard_backup_mime(&[]), None);
+        assert_eq!(
+            select_clipboard_backup_mime(&[
+                "text/html".to_string(),
+                "image/png".to_string(),
+            ]),
+            Some(BackupMimeTarget::Typed("image/png".to_string()))
+        );
+        assert_eq!(
+            select_clipboard_backup_mime(&[
+                "x-special/gnome-copied-files".to_string(),
+                "text/uri-list".to_string(),
+                "text/plain;charset=utf-8".to_string(),
+            ]),
+            Some(BackupMimeTarget::Typed("x-special/gnome-copied-files".to_string()))
+        );
+        assert_eq!(
+            select_clipboard_backup_mime(&[
+                "UTF8_STRING".to_string(),
+                "text/plain;charset=utf-8".to_string(),
+            ]),
+            Some(BackupMimeTarget::Text)
+        );
+        assert_eq!(
+            select_clipboard_backup_mime(&[
+                "TARGETS".to_string(),
+                "application/octet-stream".to_string(),
+            ]),
+            Some(BackupMimeTarget::Typed("application/octet-stream".to_string()))
+        );
+
         // Live Unix socket triggers graphical detection
         let _sock = UnixListener::bind(rt_dir.join("wayland-0")).unwrap();
         assert!(has_graphical_session_in(&rt_dir, None, None, &x11_dir));
@@ -445,11 +553,13 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         let log_path = tmp.join("silentinput.log");
 
-        assert_eq!(read_log_tail_from_file(&log_path, false, 80), "No logs yet");
+        assert_eq!(read_log_tail_from_file(&log_path, Locale::En, 80), "No logs yet");
+        assert_eq!(read_log_tail_from_file(&log_path, Locale::ZhHant, 80), "暫無日誌");
+        assert_eq!(read_log_tail_from_file(&log_path, Locale::Pl, 80), "Brak dzienników");
         let lines: String = (1..=120).map(|i| format!("line-{i}\n")).collect();
         fs::write(&log_path, lines).unwrap();
 
-        let tail = read_log_tail_from_file(&log_path, true, 80);
+        let tail = read_log_tail_from_file(&log_path, Locale::ZhHans, 80);
         assert_eq!(tail.lines().count(), 80);
         assert!(tail.starts_with("line-41"));
         assert!(tail.ends_with("line-120"));
@@ -608,5 +718,113 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("silentinput_test_{tag}_{}_{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn control_socket_roundtrip_lists_and_kicks_clients() {
+        use std::io::{BufRead, BufReader, Write as _};
+
+        use crate::control::{
+            block_ip_at, disconnect_client_at, format_elapsed_duration, query_daemon_state_at,
+            unblock_ip_at, ActiveClientInfo, DaemonControlRequest, DaemonControlResponse,
+        };
+
+        let tmp = tempfile_dir("ctrl_sock");
+        let paths = SilentInputPaths::from_dir(&tmp);
+        fs::create_dir_all(&paths.config_dir).unwrap();
+        let listener = UnixListener::bind(paths.control_socket_file()).unwrap();
+
+        let srv = thread::spawn(move || {
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let req: DaemonControlRequest = serde_json::from_str(line.trim()).unwrap();
+                let resp = match req {
+                    DaemonControlRequest::List => DaemonControlResponse {
+                        ok: true,
+                        clients: vec![ActiveClientInfo {
+                            id: 7,
+                            transport: "lan_udp".to_string(),
+                            peer: "100.118.203.15".to_string(),
+                            authenticated: true,
+                            connected_at: 100.0,
+                        }],
+                        blocked_ips: vec!["192.168.1.99".to_string()],
+                        disconnected: 0,
+                        error: None,
+                        touchpad_stats: None,
+                    },
+                    DaemonControlRequest::Disconnect { id } => DaemonControlResponse {
+                        ok: true,
+                        clients: vec![],
+                        blocked_ips: vec![],
+                        disconnected: usize::from(id == 7),
+                        error: None,
+                        touchpad_stats: None,
+                    },
+                    DaemonControlRequest::DisconnectAll => DaemonControlResponse {
+                        ok: true,
+                        clients: vec![],
+                        blocked_ips: vec![],
+                        disconnected: 1,
+                        error: None,
+                        touchpad_stats: None,
+                    },
+                    DaemonControlRequest::BlockIp { .. } => DaemonControlResponse {
+                        ok: true,
+                        clients: vec![],
+                        blocked_ips: vec![],
+                        disconnected: 1,
+                        error: None,
+                        touchpad_stats: None,
+                    },
+                    DaemonControlRequest::UnblockIp { .. } => DaemonControlResponse {
+                        ok: true,
+                        clients: vec![],
+                        blocked_ips: vec![],
+                        disconnected: 1,
+                        error: None,
+                        touchpad_stats: None,
+                    },
+                    DaemonControlRequest::UnblockAll => DaemonControlResponse {
+                        ok: true,
+                        clients: vec![],
+                        blocked_ips: vec![],
+                        disconnected: 1,
+                        error: None,
+                        touchpad_stats: None,
+                    },
+                    DaemonControlRequest::TouchpadStats { .. }
+                    | DaemonControlRequest::TraceControl { .. } => DaemonControlResponse {
+                        ok: true,
+                        clients: vec![],
+                        blocked_ips: vec![],
+                        disconnected: 0,
+                        error: None,
+                        touchpad_stats: None,
+                    },
+                };
+                let mut out = serde_json::to_string(&resp).unwrap();
+                out.push('\n');
+                stream.write_all(out.as_bytes()).unwrap();
+            }
+        });
+
+        let snap = query_daemon_state_at(&paths).unwrap();
+        assert_eq!(snap.clients.len(), 1);
+        assert_eq!(snap.clients[0].id, 7);
+        assert_eq!(snap.clients[0].transport, "lan_udp");
+        assert_eq!(snap.blocked_ips, vec!["192.168.1.99"]);
+        assert_eq!(disconnect_client_at(&paths, 7), Some(1));
+        assert_eq!(block_ip_at(&paths, "192.168.1.99"), Ok(1));
+        assert_eq!(unblock_ip_at(&paths, "192.168.1.99"), Some(1));
+        assert_eq!(format_elapsed_duration(65, Locale::En), "1m 5s");
+        assert_eq!(format_elapsed_duration(65, Locale::ZhHans), "1分5秒");
+        assert_eq!(format_elapsed_duration(65, Locale::Pl), "1 min 5 s");
+
+        srv.join().unwrap();
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

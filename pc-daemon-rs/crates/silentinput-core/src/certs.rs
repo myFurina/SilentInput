@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use rcgen::{date_time_ymd, CertificateParams, DnType, KeyPair};
 
 use crate::config::{atomic_write_private_file, ensure_config_dir_at};
+use crate::config::decode_base64_std;
 use crate::paths::SilentInputPaths;
 
 fn civil_from_days(days_since_unix: i64) -> (i32, u8, u8) {
@@ -77,51 +78,6 @@ pub fn ensure_certificates_at(paths: &SilentInputPaths) -> Result<(PathBuf, Path
 
 pub fn ensure_certificates() -> Result<(PathBuf, PathBuf), String> {
     ensure_certificates_at(&SilentInputPaths::system())
-}
-
-fn decode_base64_std(input: &str) -> Option<Vec<u8>> {
-    let clean: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
-    if clean.is_empty() || !clean.len().is_multiple_of(4) {
-        return None;
-    }
-    let val = |c: u8| -> Option<u32> {
-        match c {
-            b'A'..=b'Z' => Some((c - b'A') as u32),
-            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
-            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
-    };
-    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
-    for (idx, chunk) in clean.chunks(4).enumerate() {
-        let is_last = (idx + 1) * 4 == clean.len();
-        let a = val(chunk[0])?;
-        let b = val(chunk[1])?;
-        let pad2 = chunk[2] == b'=';
-        let pad3 = chunk[3] == b'=';
-        if (pad2 || pad3) && !is_last {
-            return None;
-        }
-        if pad2 && !pad3 {
-            return None;
-        }
-        let c = if pad2 { 0 } else { val(chunk[2])? };
-        let d = if pad3 { 0 } else { val(chunk[3])? };
-        let t = (a << 18) | (b << 12) | (c << 6) | d;
-        out.push(((t >> 16) & 0xff) as u8);
-        if !pad2 {
-            out.push(((t >> 8) & 0xff) as u8);
-        }
-        if !pad3 {
-            out.push((t & 0xff) as u8);
-        }
-    }
-    Some(out)
 }
 
 pub fn cert_pem_sha256_hex(pem_text: &str) -> Option<String> {

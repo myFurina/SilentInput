@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use subtle::ConstantTimeEq;
 
+use crate::i18n::{ltxt, Locale};
 use crate::paths::SilentInputPaths;
 
 static CONFIG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -54,6 +55,14 @@ pub fn default_gui_theme() -> String {
     "system".to_string()
 }
 
+pub fn default_gui_light_theme_preset() -> String {
+    "default_light".to_string()
+}
+
+pub fn default_gui_dark_theme_preset() -> String {
+    "default_dark".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SilentInputConfig {
     #[serde(default = "default_port")]
@@ -70,6 +79,10 @@ pub struct SilentInputConfig {
     pub allow_usb_unauthenticated: bool,
     #[serde(default = "default_true")]
     pub restore_clipboard: bool,
+    #[serde(default = "default_true")]
+    pub allow_clipboard_read: bool,
+    #[serde(default = "default_true")]
+    pub enable_udp_mouse: bool,
     #[serde(default = "default_access_control_mode")]
     pub access_control_mode: String,
     #[serde(default = "default_whitelist")]
@@ -80,6 +93,10 @@ pub struct SilentInputConfig {
     pub gui_language: String,
     #[serde(default = "default_gui_theme")]
     pub gui_theme: String,
+    #[serde(default = "default_gui_light_theme_preset")]
+    pub gui_light_theme_preset: String,
+    #[serde(default = "default_gui_dark_theme_preset")]
+    pub gui_dark_theme_preset: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -94,11 +111,15 @@ impl Default for SilentInputConfig {
             enable_tls: true,
             allow_usb_unauthenticated: true,
             restore_clipboard: true,
+            allow_clipboard_read: true,
+            enable_udp_mouse: true,
             access_control_mode: default_access_control_mode(),
             whitelist: default_whitelist(),
             blacklist: Vec::new(),
             gui_language: default_gui_language(),
             gui_theme: default_gui_theme(),
+            gui_light_theme_preset: default_gui_light_theme_preset(),
+            gui_dark_theme_preset: default_gui_dark_theme_preset(),
             extra: Map::new(),
         }
     }
@@ -136,6 +157,51 @@ pub fn encode_base64_std(bytes: &[u8]) -> String {
         });
     }
     out
+}
+
+pub fn decode_base64_std(input: &str) -> Option<Vec<u8>> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() || !clean.len().is_multiple_of(4) {
+        return None;
+    }
+    let val = |c: u8| -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for (idx, chunk) in clean.chunks(4).enumerate() {
+        let is_last = (idx + 1) * 4 == clean.len();
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        let pad2 = chunk[2] == b'=';
+        let pad3 = chunk[3] == b'=';
+        if (pad2 || pad3) && !is_last {
+            return None;
+        }
+        if pad2 && !pad3 {
+            return None;
+        }
+        let c = if pad2 { 0 } else { val(chunk[2])? };
+        let d = if pad3 { 0 } else { val(chunk[3])? };
+        let t = (a << 18) | (b << 12) | (c << 6) | d;
+        out.push(((t >> 16) & 0xff) as u8);
+        if !pad2 {
+            out.push(((t >> 8) & 0xff) as u8);
+        }
+        if !pad3 {
+            out.push((t & 0xff) as u8);
+        }
+    }
+    Some(out)
 }
 
 pub fn encode_base64url_nopad(bytes: &[u8]) -> String {
@@ -218,14 +284,16 @@ pub fn get_token_expire_seconds(mode: &str) -> u64 {
     }
 }
 
-pub fn get_token_status_text_at(config: &SilentInputConfig, is_zh: bool, now_secs: f64) -> String {
+pub fn get_token_status_text_at(
+    config: &SilentInputConfig,
+    locale: Locale,
+    now_secs: f64,
+) -> String {
     let mode = config.token_expire_mode.as_str();
     if mode == "never" {
-        return if is_zh {
-            "永不过期".to_string()
-        } else {
-            "Never expires".to_string()
-        };
+        return ltxt("永不过期", "永不過期", "Never expires", "Bez wygasania")
+            .get(locale)
+            .to_string();
     }
 
     let expire_sec = get_token_expire_seconds(mode);
@@ -240,31 +308,39 @@ pub fn get_token_status_text_at(config: &SilentInputConfig, is_zh: bool, now_sec
     let elapsed = now_secs - created_at;
     let remaining = (expire_sec as f64) - elapsed;
     if remaining <= 0.0 {
-        return if is_zh {
-            format!("{mode} (已到期，下次连接时轮换)")
-        } else {
-            format!("{mode} (expired, rotates on next connect)")
-        };
+        return ltxt(
+            "{0} (已到期，下次连接时轮换)",
+            "{0} (已到期，下次連線時輪換)",
+            "{0} (expired, rotates on next connect)",
+            "{0} (wygasł, zmiana przy kolejnym połączeniu)",
+        )
+        .fmt1(locale, &mode);
     }
 
     let total_secs = remaining as u64;
     let hours = total_secs / 3600;
     let minutes = (total_secs % 3600) / 60;
     if hours > 0 {
-        if is_zh {
-            format!("{mode} (剩余 {hours}小时{minutes}分)")
-        } else {
-            format!("{mode} ({hours}h {minutes}m left)")
-        }
-    } else if is_zh {
-        format!("{mode} (剩余 {minutes}分钟)")
+        ltxt(
+            "{0} (剩余 {1}小时{2}分)",
+            "{0} (剩餘 {1}小時{2}分)",
+            "{0} ({1}h {2}m left)",
+            "{0} (pozostało {1}h {2}m)",
+        )
+        .fmt3(locale, &mode, &hours, &minutes)
     } else {
-        format!("{mode} ({minutes}m left)")
+        ltxt(
+            "{0} (剩余 {1}分钟)",
+            "{0} (剩餘 {1}分鐘)",
+            "{0} ({1}m left)",
+            "{0} (pozostało {1}m)",
+        )
+        .fmt2(locale, &mode, &minutes)
     }
 }
 
-pub fn get_token_status_text(config: &SilentInputConfig, is_zh: bool) -> String {
-    get_token_status_text_at(config, is_zh, unix_timestamp_secs())
+pub fn get_token_status_text(config: &SilentInputConfig, locale: Locale) -> String {
+    get_token_status_text_at(config, locale, unix_timestamp_secs())
 }
 
 pub fn ensure_config_dir_at(paths: &SilentInputPaths) -> std::io::Result<()> {
@@ -394,6 +470,13 @@ pub fn set_tls_enabled_at(paths: &SilentInputPaths, enable: bool) -> bool {
     config.enable_tls
 }
 
+pub fn set_udp_mouse_enabled_at(paths: &SilentInputPaths, enable: bool) -> bool {
+    let mut config = load_config_at(paths);
+    config.enable_udp_mouse = enable;
+    let _ = save_config_at(paths, &config);
+    config.enable_udp_mouse
+}
+
 pub fn load_config() -> SilentInputConfig {
     load_config_at(&SilentInputPaths::system())
 }
@@ -412,6 +495,10 @@ pub fn regenerate_token() -> String {
 
 pub fn set_tls_enabled(enable: bool) -> bool {
     set_tls_enabled_at(&SilentInputPaths::system(), enable)
+}
+
+pub fn set_udp_mouse_enabled(enable: bool) -> bool {
+    set_udp_mouse_enabled_at(&SilentInputPaths::system(), enable)
 }
 
 pub fn open_private_append_file(path: &Path) -> std::io::Result<File> {

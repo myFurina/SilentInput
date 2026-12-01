@@ -51,6 +51,10 @@ impl SilentInputPaths {
         self.config_dir.join("silentinput.pid")
     }
 
+    pub fn control_socket_file(&self) -> PathBuf {
+        self.config_dir.join("control.sock")
+    }
+
     pub fn log_file(&self) -> PathBuf {
         self.config_dir.join("silentinput.log")
     }

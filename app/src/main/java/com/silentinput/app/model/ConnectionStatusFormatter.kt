@@ -69,9 +69,10 @@ object ConnectionStatusFormatter {
         activeServerIp: String,
         isNetConnecting: Boolean = false,
         isUdpMouseActive: Boolean = false,
-        language: ResolvedLanguage = ResolvedLanguage.ZH
+        language: ResolvedLanguage = ResolvedLanguage.ZH,
+        strings: AppStrings = AppStrings.forResolved(language)
     ): StatusDisplay {
-        val s = AppStrings.forResolved(language)
+        val s = strings
         val isNetReady = isNetConnected && isNetAuthenticated
         return when (mode) {
             "bluetooth" -> {
@@ -142,9 +143,10 @@ object ConnectionStatusFormatter {
         connError: String?,
         latencyMs: Long?,
         isUsbConnecting: Boolean = false,
-        language: ResolvedLanguage = ResolvedLanguage.ZH
+        language: ResolvedLanguage = ResolvedLanguage.ZH,
+        strings: AppStrings = AppStrings.forResolved(language)
     ): StatusDisplay {
-        val s = AppStrings.forResolved(language)
+        val s = strings
         return when {
             isUsbConnected && isUsbAuthenticated -> {
                 val latStr = formatLatencySuffix(latencyMs, markHighLatency = false, strings = s)
@@ -173,9 +175,10 @@ object ConnectionStatusFormatter {
         latencyMs: Long?,
         isLanConnecting: Boolean = false,
         isUdpMouseActive: Boolean = false,
-        language: ResolvedLanguage = ResolvedLanguage.ZH
+        language: ResolvedLanguage = ResolvedLanguage.ZH,
+        strings: AppStrings = AppStrings.forResolved(language)
     ): StatusDisplay {
-        val s = AppStrings.forResolved(language)
+        val s = strings
         return when {
             isLanConnected && isLanAuthenticated -> {
                 val latStr = formatLatencySuffix(latencyMs, markHighLatency = true, strings = s)

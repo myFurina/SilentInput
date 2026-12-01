@@ -1,3 +1,22 @@
+mod clipboard;
+mod touchpad;
+#[cfg(test)]
+mod tests;
+
+pub use clipboard::{
+    decode_utf8_prefix_safe, ClipboardBackup, ClipboardReadResult, MAX_BACKUP_CLIPBOARD_BYTES,
+    MAX_PULL_CLIPBOARD_BYTES,
+};
+use clipboard::{
+    list_clipboard_types_with_tools, read_raw_clipboard_bytes_with_tool, resolve_clipboard_session,
+    write_clipboard_bytes_with_tool, ListTypesOutcome, RawReadOutcome,
+    CLIPBOARD_BACKUP_READ_TIMEOUT_MS,
+};
+pub use touchpad::{
+    TouchContact, TouchpadMtState, TOUCHPAD_MAX_SLOTS, TOUCHPAD_MAX_X, TOUCHPAD_MAX_Y,
+    TOUCHPAD_RES,
+};
+
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -12,251 +31,14 @@ use evdev::{
 };
 use silentinput_core::keymap::{
     all_registered_keys, build_wtype_args, build_xdotool_args,
-    clipboard_candidates_for_session, clipboard_read_candidates_for_session,
-    detect_session_capabilities, detect_wayland_env, detect_x11_env, has_graphical_session,
-    lookup_char, normalize_line_endings, resolve_key_combination,
+    clipboard_candidates_for_session, clipboard_clear_candidates_for_session,
+    clipboard_list_types_candidates_for_session, clipboard_read_typed_candidates_for_session,
+    clipboard_write_typed_candidates_for_session, detect_session_capabilities,
+    detect_wayland_env, detect_x11_env, has_graphical_session, lookup_char,
+    normalize_line_endings, resolve_key_combination, select_clipboard_backup_mime,
+    BackupMimeTarget,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-
-pub const MAX_BACKUP_CLIPBOARD_BYTES: usize = 256 * 1024;
-const CLIPBOARD_READ_TIMEOUT_MS: u64 = 500;
-
-pub const TOUCHPAD_MAX_X: i32 = 16000;
-pub const TOUCHPAD_MAX_Y: i32 = 16000;
-pub const TOUCHPAD_RES: i32 = 40;
-pub const TOUCHPAD_MAX_SLOTS: usize = 5;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TouchContact {
-    pub pointer_id: u16,
-    pub x: u16,
-    pub y: u16,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ActiveSlot {
-    pointer_id: u16,
-    tracking_id: i32,
-    x: i32,
-    y: i32,
-}
-
-pub struct TouchpadMtState {
-    owner_conn_id: Option<u64>,
-    slots: [Option<ActiveSlot>; TOUCHPAD_MAX_SLOTS],
-    next_tracking_id: i32,
-    prev_count: usize,
-    last_slot: Option<i32>,
-    last_abs_x: Option<i32>,
-    last_abs_y: Option<i32>,
-}
-
-impl Default for TouchpadMtState {
-    fn default() -> Self {
-        Self {
-            owner_conn_id: None,
-            slots: [None; TOUCHPAD_MAX_SLOTS],
-            next_tracking_id: 1,
-            prev_count: 0,
-            last_slot: None,
-            last_abs_x: None,
-            last_abs_y: None,
-        }
-    }
-}
-
-impl TouchpadMtState {
-    pub fn reset(&mut self) {
-        *self = Self::default();
-    }
-
-    fn alloc_tracking_id(&mut self) -> i32 {
-        let id = self.next_tracking_id;
-        self.next_tracking_id = if self.next_tracking_id >= 65535 {
-            1
-        } else {
-            self.next_tracking_id + 1
-        };
-        id
-    }
-
-    fn tool_key_for_count(count: usize) -> Option<Key> {
-        match count {
-            1 => Some(Key::BTN_TOOL_FINGER),
-            2 => Some(Key::BTN_TOOL_DOUBLETAP),
-            3 => Some(Key::BTN_TOOL_TRIPLETAP),
-            4 => Some(Key::BTN_TOOL_QUADTAP),
-            5 => Some(Key::BTN_TOOL_QUINTTAP),
-            _ => None,
-        }
-    }
-
-    fn push_slot_select(
-        last_slot: &mut Option<i32>,
-        slot: usize,
-        events: &mut Vec<InputEvent>,
-    ) {
-        let slot_i32 = slot as i32;
-        if *last_slot != Some(slot_i32) {
-            events.push(InputEvent::new(
-                EventType::ABSOLUTE,
-                AbsoluteAxisType::ABS_MT_SLOT.0,
-                slot_i32,
-            ));
-            *last_slot = Some(slot_i32);
-        }
-    }
-
-    /// Diff an active multi-touch snapshot for `conn_id` into Linux MT Protocol B evdev events.
-    pub fn apply_frame(&mut self, conn_id: u64, contacts: &[TouchContact]) -> Vec<InputEvent> {
-        if contacts.is_empty() && (self.owner_conn_id != Some(conn_id) || self.prev_count == 0) {
-            return Vec::new();
-        }
-
-        let mut sanitized: Vec<(u16, i32, i32)> = Vec::with_capacity(TOUCHPAD_MAX_SLOTS);
-        for c in contacts {
-            let cx = (c.x as i32).clamp(0, TOUCHPAD_MAX_X);
-            let cy = (c.y as i32).clamp(0, TOUCHPAD_MAX_Y);
-            if let Some(existing) = sanitized.iter_mut().find(|(pid, _, _)| *pid == c.pointer_id) {
-                existing.1 = cx;
-                existing.2 = cy;
-            } else if sanitized.len() < TOUCHPAD_MAX_SLOTS {
-                sanitized.push((c.pointer_id, cx, cy));
-            }
-        }
-
-        let owner_changed = self.owner_conn_id.is_some() && self.owner_conn_id != Some(conn_id);
-        let mut events = Vec::with_capacity(24);
-
-        // Step A: lift contacts missing from this frame (or all slots on connection handoff)
-        for slot_idx in 0..TOUCHPAD_MAX_SLOTS {
-            if let Some(active) = self.slots[slot_idx] {
-                let keep = !owner_changed
-                    && sanitized
-                        .iter()
-                        .any(|(pid, _, _)| *pid == active.pointer_id);
-                if !keep {
-                    Self::push_slot_select(&mut self.last_slot, slot_idx, &mut events);
-                    events.push(InputEvent::new(
-                        EventType::ABSOLUTE,
-                        AbsoluteAxisType::ABS_MT_TRACKING_ID.0,
-                        -1,
-                    ));
-                    self.slots[slot_idx] = None;
-                }
-            }
-        }
-
-        // Step B: update moved contacts and allocate slots for newly touching contacts
-        for &(pid, cx, cy) in &sanitized {
-            if let Some((slot_idx, slot)) = self
-                .slots
-                .iter_mut()
-                .enumerate()
-                .find_map(|(i, opt)| opt.as_mut().filter(|s| s.pointer_id == pid).map(|s| (i, s)))
-            {
-                if slot.x != cx || slot.y != cy {
-                    Self::push_slot_select(&mut self.last_slot, slot_idx, &mut events);
-                    if slot.x != cx {
-                        events.push(InputEvent::new(
-                            EventType::ABSOLUTE,
-                            AbsoluteAxisType::ABS_MT_POSITION_X.0,
-                            cx,
-                        ));
-                        slot.x = cx;
-                    }
-                    if slot.y != cy {
-                        events.push(InputEvent::new(
-                            EventType::ABSOLUTE,
-                            AbsoluteAxisType::ABS_MT_POSITION_Y.0,
-                            cy,
-                        ));
-                        slot.y = cy;
-                    }
-                }
-            } else if let Some(free_idx) = self.slots.iter().position(|opt| opt.is_none()) {
-                let tid = self.alloc_tracking_id();
-                Self::push_slot_select(&mut self.last_slot, free_idx, &mut events);
-                events.push(InputEvent::new(
-                    EventType::ABSOLUTE,
-                    AbsoluteAxisType::ABS_MT_TRACKING_ID.0,
-                    tid,
-                ));
-                events.push(InputEvent::new(
-                    EventType::ABSOLUTE,
-                    AbsoluteAxisType::ABS_MT_POSITION_X.0,
-                    cx,
-                ));
-                events.push(InputEvent::new(
-                    EventType::ABSOLUTE,
-                    AbsoluteAxisType::ABS_MT_POSITION_Y.0,
-                    cy,
-                ));
-                self.slots[free_idx] = Some(ActiveSlot {
-                    pointer_id: pid,
-                    tracking_id: tid,
-                    x: cx,
-                    y: cy,
-                });
-            }
-        }
-
-        let new_count = self.slots.iter().filter(|opt| opt.is_some()).count();
-
-        // Step C: BTN_TOUCH & BTN_TOOL_* transitions
-        if self.prev_count == 0 && new_count > 0 {
-            events.push(InputEvent::new(EventType::KEY, Key::BTN_TOUCH.code(), 1));
-        }
-        if new_count != self.prev_count {
-            if let Some(old_tool) = Self::tool_key_for_count(self.prev_count) {
-                events.push(InputEvent::new(EventType::KEY, old_tool.code(), 0));
-            }
-            if let Some(new_tool) = Self::tool_key_for_count(new_count) {
-                events.push(InputEvent::new(EventType::KEY, new_tool.code(), 1));
-            }
-        }
-        if self.prev_count > 0 && new_count == 0 {
-            events.push(InputEvent::new(EventType::KEY, Key::BTN_TOUCH.code(), 0));
-        }
-
-        // Step D: single-touch ABS_X / ABS_Y tracking lowest active slot
-        if let Some(primary) = self.slots.iter().flatten().next() {
-            if self.last_abs_x != Some(primary.x) {
-                events.push(InputEvent::new(
-                    EventType::ABSOLUTE,
-                    AbsoluteAxisType::ABS_X.0,
-                    primary.x,
-                ));
-                self.last_abs_x = Some(primary.x);
-            }
-            if self.last_abs_y != Some(primary.y) {
-                events.push(InputEvent::new(
-                    EventType::ABSOLUTE,
-                    AbsoluteAxisType::ABS_Y.0,
-                    primary.y,
-                ));
-                self.last_abs_y = Some(primary.y);
-            }
-            self.owner_conn_id = Some(conn_id);
-        } else {
-            self.owner_conn_id = None;
-            self.last_abs_x = None;
-            self.last_abs_y = None;
-        }
-
-        self.prev_count = new_count;
-        events
-    }
-
-    pub fn release_connection(&mut self, conn_id: u64) -> Vec<InputEvent> {
-        if self.owner_conn_id == Some(conn_id) && self.prev_count > 0 {
-            self.apply_frame(conn_id, &[])
-        } else {
-            Vec::new()
-        }
-    }
-}
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -279,6 +61,31 @@ pub trait InputController: Send + Sync {
     fn copy_clipboard<'a>(&'a self, text: &'a str) -> BoxFuture<'a, bool>;
     fn read_clipboard<'a>(&'a self) -> BoxFuture<'a, Option<String>> {
         Box::pin(async { None })
+    }
+    fn backup_clipboard<'a>(&'a self) -> BoxFuture<'a, Option<ClipboardBackup>> {
+        Box::pin(async move { self.read_clipboard().await.map(ClipboardBackup::Text) })
+    }
+    fn restore_clipboard_backup<'a>(&'a self, backup: &'a ClipboardBackup) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            match backup {
+                ClipboardBackup::Text(text) => self.copy_clipboard(text).await,
+                ClipboardBackup::Empty | ClipboardBackup::Typed { .. } => true,
+            }
+        })
+    }
+    fn read_clipboard_for_pull<'a>(&'a self) -> BoxFuture<'a, ClipboardReadResult> {
+        Box::pin(async move {
+            match self.read_clipboard().await {
+                Some(content) => match decode_utf8_prefix_safe(content.as_bytes(), MAX_PULL_CLIPBOARD_BYTES) {
+                    Some((text, truncated)) => ClipboardReadResult::Text {
+                        content: text,
+                        truncated,
+                    },
+                    None => ClipboardReadResult::Empty,
+                },
+                None => ClipboardReadResult::Empty,
+            }
+        })
     }
     fn emit_uinput_events(&self, events: &[InputEvent]) -> bool;
     fn track_mouse_button(&self, btn_code: u16, pressed: bool, conn_id: u64);
@@ -439,7 +246,6 @@ pub struct SystemInputController {
     uinput: Mutex<UinputHolder>,
     touchpad: Mutex<TouchpadHolder>,
     mouse_tracker: Mutex<MouseHoldTracker>,
-    paste_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SystemInputController {
@@ -448,12 +254,7 @@ impl SystemInputController {
             uinput: Mutex::new(UinputHolder::default()),
             touchpad: Mutex::new(TouchpadHolder::default()),
             mouse_tracker: Mutex::new(MouseHoldTracker::default()),
-            paste_lock: Arc::new(tokio::sync::Mutex::new(())),
         })
-    }
-
-    pub fn paste_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
-        Arc::clone(&self.paste_lock)
     }
 
     fn build_virtual_touchpad() -> Result<VirtualDevice, String> {
@@ -869,18 +670,14 @@ impl InputController for SystemInputController {
 
     fn copy_clipboard<'a>(&'a self, text: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async move {
-            let (has_wayland, has_x11) = detect_session_capabilities();
-            let mut env_vars = Vec::new();
-            if has_wayland {
-                env_vars.extend(detect_wayland_env());
-            }
-            if has_x11 {
-                env_vars.extend(detect_x11_env());
-            }
+            let Some((has_wayland, has_x11, env_vars)) = resolve_clipboard_session() else {
+                eprintln!("[SilentInput] Error writing to clipboard: no graphical session.");
+                return false;
+            };
 
             let candidates = clipboard_candidates_for_session(has_wayland, has_x11);
             for (bin, args) in &candidates {
-                if write_clipboard_with_tool(bin, args, &env_vars, text).await {
+                if write_clipboard_bytes_with_tool(bin, args, &env_vars, Some(text.as_bytes())).await {
                     println!(
                         "[SilentInput] Copied {} chars to clipboard via {bin}.",
                         text.chars().count()
@@ -902,23 +699,115 @@ impl InputController for SystemInputController {
 
     fn read_clipboard<'a>(&'a self) -> BoxFuture<'a, Option<String>> {
         Box::pin(async move {
-            let (has_wayland, has_x11) = detect_session_capabilities();
-            let mut env_vars = Vec::new();
-            if has_wayland {
-                env_vars.extend(detect_wayland_env());
+            match self.read_clipboard_with_limit(MAX_BACKUP_CLIPBOARD_BYTES).await {
+                ClipboardReadResult::Text { content, truncated: false } => Some(content),
+                _ => None,
             }
-            if has_x11 {
-                env_vars.extend(detect_x11_env());
-            }
+        })
+    }
 
-            let candidates = clipboard_read_candidates_for_session(has_wayland, has_x11);
-            for (bin, args) in &candidates {
-                if let Some(text) = read_clipboard_with_tool(bin, args, &env_vars).await {
-                    return Some(text);
+    fn backup_clipboard<'a>(&'a self) -> BoxFuture<'a, Option<ClipboardBackup>> {
+        Box::pin(async move {
+            let (has_wayland, has_x11, env_vars) = resolve_clipboard_session()?;
+            let list_candidates = clipboard_list_types_candidates_for_session(has_wayland, has_x11);
+            match list_clipboard_types_with_tools(&list_candidates, &env_vars).await {
+                ListTypesOutcome::Offered(types) => match select_clipboard_backup_mime(&types) {
+                    Some(BackupMimeTarget::Text) => {
+                        match self.read_clipboard_with_limit(MAX_BACKUP_CLIPBOARD_BYTES).await {
+                            ClipboardReadResult::Text { content, truncated: false } => {
+                                Some(ClipboardBackup::Text(content))
+                            }
+                            ClipboardReadResult::Empty => Some(ClipboardBackup::Empty),
+                            _ => None,
+                        }
+                    }
+                    Some(BackupMimeTarget::Typed(mime)) => {
+                        let candidates =
+                            clipboard_read_typed_candidates_for_session(has_wayland, has_x11, &mime)?;
+                        for (bin, args) in &candidates {
+                            let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                            match read_raw_clipboard_bytes_with_tool(
+                                bin,
+                                &arg_refs,
+                                &env_vars,
+                                MAX_BACKUP_CLIPBOARD_BYTES,
+                                CLIPBOARD_BACKUP_READ_TIMEOUT_MS,
+                            )
+                            .await
+                            {
+                                RawReadOutcome::Bytes { data, truncated: false } => {
+                                    return Some(ClipboardBackup::Typed { mime, data });
+                                }
+                                RawReadOutcome::Bytes { truncated: true, .. } => {
+                                    return None;
+                                }
+                                RawReadOutcome::Empty => return Some(ClipboardBackup::Empty),
+                                RawReadOutcome::MissingOrTimedOut => {}
+                            }
+                        }
+                        None
+                    }
+                    None => None,
+                },
+                ListTypesOutcome::Empty => Some(ClipboardBackup::Empty),
+                ListTypesOutcome::Unavailable => {
+                    match self.read_clipboard_with_limit(MAX_BACKUP_CLIPBOARD_BYTES).await {
+                        ClipboardReadResult::Text { content, truncated: false } => {
+                            Some(ClipboardBackup::Text(content))
+                        }
+                        ClipboardReadResult::Empty => Some(ClipboardBackup::Empty),
+                        _ => None,
+                    }
                 }
             }
-            None
         })
+    }
+
+    fn restore_clipboard_backup<'a>(&'a self, backup: &'a ClipboardBackup) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            match backup {
+                ClipboardBackup::Text(text) => self.copy_clipboard(text).await,
+                ClipboardBackup::Empty => {
+                    let Some((has_wayland, has_x11, env_vars)) = resolve_clipboard_session() else {
+                        return false;
+                    };
+                    let candidates = clipboard_clear_candidates_for_session(has_wayland, has_x11);
+                    for (bin, args) in &candidates {
+                        let stdin_bytes = if *bin == "xclip" { Some(&b""[..]) } else { None };
+                        if write_clipboard_bytes_with_tool(bin, args, &env_vars, stdin_bytes).await {
+                            println!("[SilentInput] Restored empty clipboard via {bin}.");
+                            return true;
+                        }
+                    }
+                    false
+                }
+                ClipboardBackup::Typed { mime, data } => {
+                    let Some((has_wayland, has_x11, env_vars)) = resolve_clipboard_session() else {
+                        return false;
+                    };
+                    let Some(candidates) =
+                        clipboard_write_typed_candidates_for_session(has_wayland, has_x11, mime)
+                    else {
+                        return false;
+                    };
+                    for (bin, args) in &candidates {
+                        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                        if write_clipboard_bytes_with_tool(bin, &arg_refs, &env_vars, Some(data)).await {
+                            println!(
+                                "[SilentInput] Restored {} bytes clipboard ({mime}) via {bin}.",
+                                data.len()
+                            );
+                            return true;
+                        }
+                    }
+                    false
+                }
+            }
+        })
+    }
+
+    fn read_clipboard_for_pull<'a>(&'a self) -> BoxFuture<'a, ClipboardReadResult> {
+        Box::pin(async move { self.read_clipboard_with_limit(MAX_PULL_CLIPBOARD_BYTES).await })
     }
 
     fn track_mouse_button(&self, btn_code: u16, pressed: bool, conn_id: u64) {
@@ -978,100 +867,6 @@ impl Drop for MouseHoldGuard {
     }
 }
 
-async fn read_clipboard_with_tool(
-    bin: &str,
-    args: &[&str],
-    env_vars: &[(String, String)],
-) -> Option<String> {
-    let mut cmd = Command::new(bin);
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    for (k, v) in env_vars {
-        cmd.env(k, v);
-    }
-
-    let mut child = cmd.spawn().ok()?;
-    let stdout = child.stdout.take()?;
-
-    let read_fut = async {
-        let mut buf = Vec::new();
-        let mut limited = stdout.take((MAX_BACKUP_CLIPBOARD_BYTES + 1) as u64);
-        limited.read_to_end(&mut buf).await.ok()?;
-        let status = child.wait().await.ok()?;
-        if !status.success() || buf.is_empty() || buf.len() > MAX_BACKUP_CLIPBOARD_BYTES {
-            return None;
-        }
-        String::from_utf8(buf).ok()
-    };
-
-    match tokio::time::timeout(Duration::from_millis(CLIPBOARD_READ_TIMEOUT_MS), read_fut).await {
-        Ok(res) => res,
-        Err(_) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            None
-        }
-    }
-}
-
-async fn write_clipboard_with_tool(
-    bin: &str,
-    args: &[&str],
-    env_vars: &[(String, String)],
-    text: &str,
-) -> bool {
-    let mut cmd = Command::new(bin);
-    cmd.args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    for (k, v) in env_vars {
-        cmd.env(k, v);
-    }
-
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(err) => {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("[SilentInput] Error spawning clipboard tool '{bin}': {err}");
-            }
-            return false;
-        }
-    };
-
-    if let Some(mut stdin) = child.stdin.take() {
-        if let Err(err) = stdin.write_all(text.as_bytes()).await {
-            eprintln!("[SilentInput] Error writing to '{bin}' stdin: {err}");
-            let _ = child.kill().await;
-            return false;
-        }
-        let _ = stdin.shutdown().await;
-        drop(stdin);
-    }
-
-    match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
-        Ok(Ok(status)) if status.success() => true,
-        Ok(Ok(status)) => {
-            eprintln!("[SilentInput] Clipboard tool '{bin}' exited with {status}");
-            false
-        }
-        Ok(Err(err)) => {
-            eprintln!("[SilentInput] Error waiting for '{bin}': {err}");
-            false
-        }
-        Err(_) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            eprintln!("[SilentInput] Clipboard tool '{bin}' timed out");
-            false
-        }
-    }
-}
-
 pub async fn maintain_uinput_device(input: Arc<dyn InputController>) {
     let mut attempts: u32 = 0;
     loop {
@@ -1090,103 +885,3 @@ pub async fn maintain_uinput_device(input: Arc<dyn InputController>) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn touchpad_mt_state_tracks_multi_finger_lifecycle_and_release() {
-        let mut state = TouchpadMtState::default();
-
-        // 1. Primary finger down -> slot 0, tid 1, BTN_TOUCH=1, BTN_TOOL_FINGER=1, ABS_X/Y
-        let ev1 = state.apply_frame(
-            10,
-            &[TouchContact {
-                pointer_id: 7,
-                x: 4000,
-                y: 3500,
-            }],
-        );
-        assert!(ev1.iter().any(|e| e.event_type() == EventType::ABSOLUTE
-            && e.code() == AbsoluteAxisType::ABS_MT_SLOT.0
-            && e.value() == 0));
-        assert!(ev1.iter().any(|e| e.event_type() == EventType::ABSOLUTE
-            && e.code() == AbsoluteAxisType::ABS_MT_TRACKING_ID.0
-            && e.value() == 1));
-        assert!(ev1.iter().any(|e| e.event_type() == EventType::KEY
-            && e.code() == Key::BTN_TOUCH.code()
-            && e.value() == 1));
-        assert!(ev1.iter().any(|e| e.event_type() == EventType::KEY
-            && e.code() == Key::BTN_TOOL_FINGER.code()
-            && e.value() == 1));
-        assert!(ev1.iter().any(|e| e.event_type() == EventType::ABSOLUTE
-            && e.code() == AbsoluteAxisType::ABS_X.0
-            && e.value() == 4000));
-
-        // 2. Second finger added -> slot 1, tid 2, FINGER=0, DOUBLETAP=1
-        let ev2 = state.apply_frame(
-            10,
-            &[
-                TouchContact {
-                    pointer_id: 7,
-                    x: 4050,
-                    y: 3500,
-                },
-                TouchContact {
-                    pointer_id: 9,
-                    x: 4500,
-                    y: 3600,
-                },
-            ],
-        );
-        assert!(ev2.iter().any(|e| e.event_type() == EventType::ABSOLUTE
-            && e.code() == AbsoluteAxisType::ABS_MT_SLOT.0
-            && e.value() == 1));
-        assert!(ev2.iter().any(|e| e.event_type() == EventType::ABSOLUTE
-            && e.code() == AbsoluteAxisType::ABS_MT_TRACKING_ID.0
-            && e.value() == 2));
-        assert!(ev2.iter().any(|e| e.event_type() == EventType::KEY
-            && e.code() == Key::BTN_TOOL_FINGER.code()
-            && e.value() == 0));
-        assert!(ev2.iter().any(|e| e.event_type() == EventType::KEY
-            && e.code() == Key::BTN_TOOL_DOUBLETAP.code()
-            && e.value() == 1));
-
-        // 3. First finger lifts -> slot 0 tracking_id = -1, DOUBLETAP=0, FINGER=1
-        let ev3 = state.apply_frame(
-            10,
-            &[TouchContact {
-                pointer_id: 9,
-                x: 4500,
-                y: 3600,
-            }],
-        );
-        assert!(ev3.iter().any(|e| e.event_type() == EventType::ABSOLUTE
-            && e.code() == AbsoluteAxisType::ABS_MT_SLOT.0
-            && e.value() == 0));
-        assert!(ev3.iter().any(|e| e.event_type() == EventType::ABSOLUTE
-            && e.code() == AbsoluteAxisType::ABS_MT_TRACKING_ID.0
-            && e.value() == -1));
-        assert!(ev3.iter().any(|e| e.event_type() == EventType::KEY
-            && e.code() == Key::BTN_TOOL_DOUBLETAP.code()
-            && e.value() == 0));
-        assert!(ev3.iter().any(|e| e.event_type() == EventType::KEY
-            && e.code() == Key::BTN_TOOL_FINGER.code()
-            && e.value() == 1));
-
-        // 4. Different connection release does NOT lift owner conn=10
-        assert!(state.release_connection(99).is_empty());
-
-        // 5. Owner connection release lifts remaining slot 1, FINGER=0, BTN_TOUCH=0
-        let ev_rel = state.release_connection(10);
-        assert!(ev_rel.iter().any(|e| e.event_type() == EventType::ABSOLUTE
-            && e.code() == AbsoluteAxisType::ABS_MT_TRACKING_ID.0
-            && e.value() == -1));
-        assert!(ev_rel.iter().any(|e| e.event_type() == EventType::KEY
-            && e.code() == Key::BTN_TOOL_FINGER.code()
-            && e.value() == 0));
-        assert!(ev_rel.iter().any(|e| e.event_type() == EventType::KEY
-            && e.code() == Key::BTN_TOUCH.code()
-            && e.value() == 0));
-    }
-}

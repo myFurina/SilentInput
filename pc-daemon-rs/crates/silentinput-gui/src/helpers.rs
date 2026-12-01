@@ -2,6 +2,8 @@ use std::fs;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use silentinput_core::i18n::Locale;
+
 pub fn parse_ip_list(raw: &str) -> Vec<String> {
     raw.split(',')
         .map(str::trim)
@@ -14,10 +16,17 @@ pub fn format_ip_list(items: &[String]) -> String {
     items.join(", ")
 }
 
-/// Query fontconfig for the preferred Chinese sans-serif font family name on Linux (cached).
-pub fn detect_cjk_font_family() -> Option<&'static str> {
-    static CJK_SANS: OnceLock<Option<&'static str>> = OnceLock::new();
-    *CJK_SANS.get_or_init(|| query_fontconfig_family("sans:lang=zh-cn"))
+/// Query fontconfig for the preferred CJK sans-serif font family name on Linux (cached per script).
+pub fn detect_cjk_font_family_for(locale: Locale) -> Option<&'static str> {
+    if locale == Locale::ZhHant {
+        static TC_SANS: OnceLock<Option<&'static str>> = OnceLock::new();
+        return *TC_SANS.get_or_init(|| {
+            query_fontconfig_family("sans:lang=zh-tw")
+                .or_else(|| query_fontconfig_family("sans:lang=zh-cn"))
+        });
+    }
+    static SC_SANS: OnceLock<Option<&'static str>> = OnceLock::new();
+    *SC_SANS.get_or_init(|| query_fontconfig_family("sans:lang=zh-cn"))
 }
 
 /// Query fontconfig for the preferred Chinese monospace font family name on Linux (cached).

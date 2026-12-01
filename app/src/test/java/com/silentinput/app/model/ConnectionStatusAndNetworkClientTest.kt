@@ -355,18 +355,27 @@ class ConnectionStatusAndNetworkClientTest {
     }
 
     @Test
-    fun `app language parser and locale resolver handle system zh and en`() {
+    fun `app language parser and locale resolver handle system zh zhHant en and pl`() {
         assertEquals(AppLanguage.SYSTEM, AppLanguage.fromPref(null))
         assertEquals(AppLanguage.SYSTEM, AppLanguage.fromPref("unknown"))
         assertEquals(AppLanguage.ZH, AppLanguage.fromPref("zh"))
+        assertEquals(AppLanguage.ZH, AppLanguage.fromPref("zh-Hans"))
+        assertEquals(AppLanguage.ZH_HANT, AppLanguage.fromPref("zh-hant"))
+        assertEquals(AppLanguage.ZH_HANT, AppLanguage.fromPref("zh_TW"))
         assertEquals(AppLanguage.EN, AppLanguage.fromPref("en"))
+        assertEquals(AppLanguage.PL, AppLanguage.fromPref("pl"))
 
         assertEquals(ResolvedLanguage.ZH, AppLocaleResolver.resolve(AppLanguage.SYSTEM, Locale.SIMPLIFIED_CHINESE))
-        assertEquals(ResolvedLanguage.ZH, AppLocaleResolver.resolve(AppLanguage.SYSTEM, Locale.TRADITIONAL_CHINESE))
+        assertEquals(ResolvedLanguage.ZH_HANT, AppLocaleResolver.resolve(AppLanguage.SYSTEM, Locale.TRADITIONAL_CHINESE))
+        assertEquals(ResolvedLanguage.ZH_HANT, AppLocaleResolver.resolve(AppLanguage.SYSTEM, Locale.forLanguageTag("zh-HK")))
+        assertEquals(ResolvedLanguage.ZH_HANT, AppLocaleResolver.resolve(AppLanguage.SYSTEM, Locale.forLanguageTag("zh-Hant")))
+        assertEquals(ResolvedLanguage.PL, AppLocaleResolver.resolve(AppLanguage.SYSTEM, Locale.forLanguageTag("pl-PL")))
         assertEquals(ResolvedLanguage.EN, AppLocaleResolver.resolve(AppLanguage.SYSTEM, Locale.US))
         assertEquals(ResolvedLanguage.EN, AppLocaleResolver.resolve(AppLanguage.SYSTEM, Locale.JAPAN))
         assertEquals(ResolvedLanguage.EN, AppLocaleResolver.resolve(AppLanguage.EN, Locale.SIMPLIFIED_CHINESE))
         assertEquals(ResolvedLanguage.ZH, AppLocaleResolver.resolve(AppLanguage.ZH, Locale.US))
+        assertEquals(ResolvedLanguage.ZH_HANT, AppLocaleResolver.resolve(AppLanguage.ZH_HANT, Locale.US))
+        assertEquals(ResolvedLanguage.PL, AppLocaleResolver.resolve(AppLanguage.PL, Locale.US))
     }
 
     @Test
@@ -665,5 +674,19 @@ class ConnectionStatusAndNetworkClientTest {
 
         assertTrue(AppStrings.ZH.txtQueueBusyToast.contains("队列已满"))
         assertTrue(AppStrings.EN.txtQueueBusyToast.contains("busy"))
+
+        assertEquals("密码", AppStrings.ZH.txtTargetDirect)
+        assertEquals("Password", AppStrings.EN.txtTargetDirect)
+        assertEquals("切换输入法\nShift", AppStrings.ZH.kbImeSwitch)
+        assertEquals("切换输入法\nCtrl+Space", AppStrings.ZH.kbImeSwitchCustom("Ctrl+Space"))
+        assertEquals("IME\nShift", AppStrings.EN.kbImeSwitch)
+        assertFalse(AppStrings.ZH.txtPasswordPlaceholder.isBlank())
+        assertFalse(AppStrings.EN.txtPasswordPlaceholder.isBlank())
+        assertFalse(AppStrings.ZH.txtPasswordImeBtn.isBlank())
+        assertFalse(AppStrings.EN.txtPasswordImeBtn.isBlank())
+        assertFalse(AppStrings.ZH.txtPasswordKeyboardAllowUnicodeDesc.isBlank())
+        assertFalse(AppStrings.EN.txtPasswordKeyboardSafeDesc.isBlank())
+        assertFalse(AppStrings.ZH.txtPasswordLeaveTitle.isBlank())
+        assertFalse(AppStrings.EN.txtPasswordLeaveConfirm.isBlank())
     }
 }

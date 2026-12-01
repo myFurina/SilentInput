@@ -13,6 +13,7 @@ use std::time::Duration;
 use crate::config::{
     ensure_config_dir_at, load_config_at, open_private_append_file, SilentInputConfig,
 };
+use crate::i18n::{ltxt, Locale};
 use crate::paths::{SilentInputPaths, SYSTEMD_SERVICE_NAME};
 
 const MAX_ADB_FRAME_LEN: usize = 1024 * 1024;
@@ -483,7 +484,7 @@ pub fn is_autostart_enabled() -> bool {
 pub fn set_autostart_enabled_at(
     paths: &SilentInputPaths,
     enabled: bool,
-    is_zh: bool,
+    locale: Locale,
 ) -> (bool, String) {
     if has_active_systemd_at(paths) {
         let override_link = paths.user_wants_override_link();
@@ -535,11 +536,14 @@ pub fn set_autostart_enabled_at(
                         })
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| {
-                            if is_zh {
-                                "启用开机启动失败".to_string()
-                            } else {
-                                "Failed to enable autostart".to_string()
-                            }
+                            ltxt(
+                                "启用开机启动失败",
+                                "啟用開機啟動失敗",
+                                "Failed to enable autostart",
+                                "Nie udało się włączyć autostartu",
+                            )
+                            .get(locale)
+                            .to_string()
                         });
                     return (false, detail);
                 }
@@ -551,11 +555,14 @@ pub fn set_autostart_enabled_at(
                 .status();
             return (
                 true,
-                if is_zh {
-                    "已启用开机自动启动".to_string()
-                } else {
-                    "Autostart enabled".to_string()
-                },
+                ltxt(
+                    "已启用开机自动启动",
+                    "已啟用開機自動啟動",
+                    "Autostart enabled",
+                    "Autostart włączony",
+                )
+                .get(locale)
+                .to_string(),
             );
         }
 
@@ -570,11 +577,13 @@ pub fn set_autostart_enabled_at(
                 if let Err(e) = fs::create_dir_all(parent) {
                     return (
                         false,
-                        if is_zh {
-                            format!("关闭开机启动失败: {e}")
-                        } else {
-                            format!("Failed to disable autostart: {e}")
-                        },
+                        ltxt(
+                            "关闭开机启动失败: {0}",
+                            "關閉開機啟動失敗: {0}",
+                            "Failed to disable autostart: {0}",
+                            "Nie udało się wyłączyć autostartu: {0}",
+                        )
+                        .fmt1(locale, &e),
                     );
                 }
             }
@@ -584,11 +593,13 @@ pub fn set_autostart_enabled_at(
             if let Err(e) = std::os::unix::fs::symlink("/dev/null", &override_link) {
                 return (
                     false,
-                    if is_zh {
-                        format!("关闭开机启动失败: {e}")
-                    } else {
-                        format!("Failed to disable autostart: {e}")
-                    },
+                    ltxt(
+                        "关闭开机启动失败: {0}",
+                        "關閉開機啟動失敗: {0}",
+                        "Failed to disable autostart: {0}",
+                        "Nie udało się wyłączyć autostartu: {0}",
+                    )
+                    .fmt1(locale, &e),
                 );
             }
         }
@@ -599,11 +610,14 @@ pub fn set_autostart_enabled_at(
             .status();
         return (
             true,
-            if is_zh {
-                "已关闭开机自动启动".to_string()
-            } else {
-                "Autostart disabled".to_string()
-            },
+            ltxt(
+                "已关闭开机自动启动",
+                "已關閉開機自動啟動",
+                "Autostart disabled",
+                "Autostart wyłączony",
+            )
+            .get(locale)
+            .to_string(),
         );
     }
 
@@ -613,11 +627,13 @@ pub fn set_autostart_enabled_at(
             if let Err(e) = fs::create_dir_all(parent) {
                 return (
                     false,
-                    if is_zh {
-                        format!("设置开机启动失败: {e}")
-                    } else {
-                        format!("Failed to configure autostart: {e}")
-                    },
+                    ltxt(
+                        "设置开机启动失败: {0}",
+                        "設定開機啟動失敗: {0}",
+                        "Failed to configure autostart: {0}",
+                        "Nie udało się skonfigurować autostartu: {0}",
+                    )
+                    .fmt1(locale, &e),
                 );
             }
         }
@@ -629,36 +645,44 @@ pub fn set_autostart_enabled_at(
         if let Err(e) = fs::write(&autostart_file, desktop_content) {
             return (
                 false,
-                if is_zh {
-                    format!("设置开机启动失败: {e}")
-                } else {
-                    format!("Failed to configure autostart: {e}")
-                },
+                ltxt(
+                    "设置开机启动失败: {0}",
+                    "設定開機啟動失敗: {0}",
+                    "Failed to configure autostart: {0}",
+                    "Nie udało się skonfigurować autostartu: {0}",
+                )
+                .fmt1(locale, &e),
             );
         }
         return (
             true,
-            if is_zh {
-                "已启用开机自动启动 (XDG)".to_string()
-            } else {
-                "Autostart enabled (XDG)".to_string()
-            },
+            ltxt(
+                "已启用开机自动启动 (XDG)",
+                "已啟用開機自動啟動 (XDG)",
+                "Autostart enabled (XDG)",
+                "Autostart włączony (XDG)",
+            )
+            .get(locale)
+            .to_string(),
         );
     }
 
     let _ = fs::remove_file(&autostart_file);
     (
         true,
-        if is_zh {
-            "已关闭开机自动启动".to_string()
-        } else {
-            "Autostart disabled".to_string()
-        },
+        ltxt(
+            "已关闭开机自动启动",
+            "已關閉開機自動啟動",
+            "Autostart disabled",
+            "Autostart wyłączony",
+        )
+        .get(locale)
+        .to_string(),
     )
 }
 
-pub fn set_autostart_enabled(enabled: bool, is_zh: bool) -> (bool, String) {
-    set_autostart_enabled_at(&SilentInputPaths::system(), enabled, is_zh)
+pub fn set_autostart_enabled(enabled: bool, locale: Locale) -> (bool, String) {
+    set_autostart_enabled_at(&SilentInputPaths::system(), enabled, locale)
 }
 
 pub fn start_daemon_process_at(paths: &SilentInputPaths) -> (bool, String) {

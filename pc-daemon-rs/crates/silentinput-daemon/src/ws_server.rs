@@ -24,8 +24,10 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::auth_limiter::AuthRateLimiter;
+use crate::control_server::ConnectionRegistry;
 use crate::input::{InputController, MouseHoldGuard};
-use crate::protocol::{process_message, SessionContext, MAX_PENDING_PASTE_TASKS};
+use crate::protocol::{message_needs_config_refresh, process_message, PasteCoordinator, SessionContext};
+use crate::touchpad_pacer::TouchpadPacer;
 use crate::udp_mouse::UdpSessionRegistry;
 
 pub const MAX_WS_FRAME_SIZE: usize = 1024 * 1024; // 1 MiB
@@ -159,8 +161,7 @@ pub fn reject_origin_handshake(
 pub struct WsServerDeps {
     pub auth_limiter: Arc<AuthRateLimiter>,
     pub input: Arc<dyn InputController>,
-    pub paste_lock: Arc<tokio::sync::Mutex<()>>,
-    pub paste_semaphore: Arc<tokio::sync::Semaphore>,
+    pub paste_coordinator: Arc<PasteCoordinator>,
     pub next_conn_id: Arc<AtomicU64>,
     pub active_ws: Arc<AtomicUsize>,
     pub active_per_ip: Arc<Mutex<HashMap<String, usize>>>,
@@ -169,20 +170,21 @@ pub struct WsServerDeps {
     pub auth_deadline: Duration,
     pub idle_timeout: Duration,
     pub udp_registry: Arc<UdpSessionRegistry>,
+    pub conn_registry: Arc<ConnectionRegistry>,
+    pub touchpad_pacer: Option<Arc<TouchpadPacer>>,
 }
 
 impl WsServerDeps {
     pub fn new(
         auth_limiter: Arc<AuthRateLimiter>,
         input: Arc<dyn InputController>,
-        paste_lock: Arc<tokio::sync::Mutex<()>>,
+        paste_coordinator: Arc<PasteCoordinator>,
         next_conn_id: Arc<AtomicU64>,
     ) -> Self {
         Self {
             auth_limiter,
             input,
-            paste_lock,
-            paste_semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_PENDING_PASTE_TASKS)),
+            paste_coordinator,
             next_conn_id,
             active_ws: Arc::new(AtomicUsize::new(0)),
             active_per_ip: Arc::new(Mutex::new(HashMap::new())),
@@ -191,6 +193,8 @@ impl WsServerDeps {
             auth_deadline: Duration::from_secs(WS_AUTH_DEADLINE_SECS),
             idle_timeout: Duration::from_secs(WS_IDLE_TIMEOUT_SECS),
             udp_registry: UdpSessionRegistry::disabled(),
+            conn_registry: ConnectionRegistry::new(),
+            touchpad_pacer: None,
         }
     }
 }
@@ -279,6 +283,13 @@ pub async fn handle_tcp_client(
         },
     };
 
+    if deps.conn_registry.is_ip_blocked(&peer_ip) {
+        println!(
+            "[SilentInput] Access REJECTED for {peer_addr}: temporarily blocked by user."
+        );
+        return;
+    }
+
     if !is_ip_allowed(&peer_ip, &initial_cfg) {
         println!(
             "[SilentInput] Access REJECTED for {peer_addr}: blocked by custom IP policy."
@@ -294,6 +305,7 @@ pub async fn handle_tcp_client(
         return;
     }
 
+    let refresh_config = config_override.is_none();
     let config = match config_override {
         Some(cfg) => cfg,
         None => match tokio::task::spawn_blocking(load_config).await {
@@ -313,8 +325,16 @@ pub async fn handle_tcp_client(
     if let Some(acceptor) = tls_acceptor {
         match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream)).await {
             Ok(Ok(tls_stream)) => {
-                handle_ws_stream(tls_stream, peer_addr, peer_ip, initial_authenticated, config, deps)
-                    .await;
+                handle_ws_stream_inner(
+                    tls_stream,
+                    peer_addr,
+                    peer_ip,
+                    initial_authenticated,
+                    config,
+                    deps,
+                    refresh_config,
+                )
+                .await;
             }
             Ok(Err(err)) => {
                 eprintln!("[SilentInput] TLS handshake failed for {peer_addr}: {err}");
@@ -324,17 +344,27 @@ pub async fn handle_tcp_client(
             }
         }
     } else {
-        handle_ws_stream(stream, peer_addr, peer_ip, initial_authenticated, config, deps).await;
+        handle_ws_stream_inner(
+            stream,
+            peer_addr,
+            peer_ip,
+            initial_authenticated,
+            config,
+            deps,
+            refresh_config,
+        )
+        .await;
     }
 }
 
-pub async fn handle_ws_stream<S>(
+pub async fn handle_ws_stream_inner<S>(
     stream: S,
     peer_addr: SocketAddr,
     peer_ip: String,
     initial_authenticated: bool,
-    config: SilentInputConfig,
+    mut config: SilentInputConfig,
     deps: WsServerDeps,
+    refresh_config: bool,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -357,16 +387,52 @@ pub async fn handle_ws_stream<S>(
 
     let conn_id = deps.next_conn_id.fetch_add(1, Ordering::Relaxed);
     let _mouse_guard = MouseHoldGuard::new(Arc::clone(&deps.input), conn_id);
+    struct TouchpadConnGuard {
+        pacer: Option<Arc<TouchpadPacer>>,
+        conn_id: u64,
+    }
+    impl Drop for TouchpadConnGuard {
+        fn drop(&mut self) {
+            if let Some(pacer) = &self.pacer {
+                pacer.release_connection(self.conn_id);
+            }
+        }
+    }
+    let _touchpad_pacer_guard = TouchpadConnGuard {
+        pacer: deps.touchpad_pacer.clone(),
+        conn_id,
+    };
     let mut udp_guard = UdpSessionGuard {
         registry: Arc::clone(&deps.udp_registry),
         session_id: None,
     };
+    let initial_transport = if is_localhost_ip(&peer_ip) {
+        "usb"
+    } else {
+        "lan_tcp"
+    };
+    let (_conn_track_guard, mut disconnect_rx) = deps.conn_registry.register(
+        conn_id,
+        initial_transport,
+        peer_ip.clone(),
+        initial_authenticated,
+    );
     let (mut sink, mut stream_rx) = ws_stream.split();
 
     let mut authenticated = initial_authenticated;
     let auth_deadline = Instant::now() + deps.auth_deadline;
 
     loop {
+        if *disconnect_rx.borrow() {
+            println!("[SilentInput] Disconnected {peer_addr} by local control");
+            let _ = sink
+                .send(Message::Text(
+                    r#"{"type":"kicked","reason":"disconnected_by_host"}"#.to_string(),
+                ))
+                .await;
+            break;
+        }
+
         let next_res = if !authenticated {
             let now = Instant::now();
             if now >= auth_deadline {
@@ -374,19 +440,57 @@ pub async fn handle_ws_stream<S>(
                 break;
             }
             let remaining = auth_deadline.saturating_duration_since(now);
-            match tokio::time::timeout(remaining, stream_rx.next()).await {
-                Ok(item) => item,
-                Err(_) => {
-                    println!("[SilentInput] Unauthenticated handshake/auth timeout for {peer_addr}");
+            tokio::select! {
+                _ = async {
+                    while !*disconnect_rx.borrow() {
+                        if disconnect_rx.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                } => {
+                    println!("[SilentInput] Disconnected {peer_addr} by local control");
+                    let _ = sink
+                        .send(Message::Text(
+                            r#"{"type":"kicked","reason":"disconnected_by_host"}"#.to_string(),
+                        ))
+                        .await;
                     break;
+                }
+                res = tokio::time::timeout(remaining, stream_rx.next()) => {
+                    match res {
+                        Ok(item) => item,
+                        Err(_) => {
+                            println!("[SilentInput] Unauthenticated handshake/auth timeout for {peer_addr}");
+                            break;
+                        }
+                    }
                 }
             }
         } else {
-            match tokio::time::timeout(deps.idle_timeout, stream_rx.next()).await {
-                Ok(item) => item,
-                Err(_) => {
-                    println!("[SilentInput] Authenticated WS idle timeout for {peer_addr}");
+            tokio::select! {
+                _ = async {
+                    while !*disconnect_rx.borrow() {
+                        if disconnect_rx.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                } => {
+                    println!("[SilentInput] Disconnected {peer_addr} by local control");
+                    let _ = sink
+                        .send(Message::Text(
+                            r#"{"type":"kicked","reason":"disconnected_by_host"}"#.to_string(),
+                        ))
+                        .await;
                     break;
+                }
+                res = tokio::time::timeout(deps.idle_timeout, stream_rx.next()) => {
+                    match res {
+                        Ok(item) => item,
+                        Err(_) => {
+                            println!("[SilentInput] Authenticated WS idle timeout for {peer_addr}");
+                            break;
+                        }
+                    }
                 }
             }
         };
@@ -397,6 +501,12 @@ pub async fn handle_ws_stream<S>(
 
         match msg_result {
             Ok(Message::Text(txt)) => {
+                if refresh_config && message_needs_config_refresh(&txt) {
+                    if let Ok(fresh) = tokio::task::spawn_blocking(load_config_without_rotation).await {
+                        config.allow_clipboard_read = fresh.allow_clipboard_read;
+                        config.restore_clipboard = fresh.restore_clipboard;
+                    }
+                }
                 let outcome = process_message(
                     &txt,
                     SessionContext {
@@ -406,17 +516,21 @@ pub async fn handle_ws_stream<S>(
                         conn_id,
                         auth_limiter: &deps.auth_limiter,
                         input: Arc::clone(&deps.input),
-                        paste_lock: Arc::clone(&deps.paste_lock),
-                        paste_semaphore: Arc::clone(&deps.paste_semaphore),
+                        paste_coordinator: Arc::clone(&deps.paste_coordinator),
                         udp_registry: Some(&deps.udp_registry),
                         udp_session_id: udp_guard.session_id,
+                        touchpad_pacer: deps.touchpad_pacer.as_deref(),
                     },
                 )
                 .await;
 
+                if outcome.authenticated != authenticated {
+                    deps.conn_registry.set_authenticated(conn_id, outcome.authenticated);
+                }
                 authenticated = outcome.authenticated;
                 if let Some(udp_sid) = outcome.udp_session_id {
                     udp_guard.set(udp_sid);
+                    deps.conn_registry.set_transport(conn_id, "lan_udp");
                 }
                 if let Some(reply) = outcome.reply {
                     if sink.send(Message::Text(reply)).await.is_err() {

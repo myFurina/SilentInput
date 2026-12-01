@@ -19,6 +19,8 @@ pub enum IconKind {
     Refresh,
     ChevronDown,
     ChevronUp,
+    Minimize,
+    Close,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -29,6 +31,7 @@ enum QuadIconKind {
     Copy,
     Eye,
     Key,
+    Minimize,
     Dot,
 }
 
@@ -113,6 +116,26 @@ where
                 );
             };
 
+        let fill_circle = |renderer: &mut Renderer, cx: f32, cy: f32, diameter: f32| {
+            let d = diameter * s;
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(
+                        Point::new(origin.x + cx * s - d * 0.5, origin.y + cy * s - d * 0.5),
+                        Size::new(d, d),
+                    ),
+                    border: Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: (d * 0.5).into(),
+                    },
+                    shadow: Shadow::default(),
+                    snap: false,
+                },
+                Background::Color(self.color),
+            );
+        };
+
         match self.kind {
             QuadIconKind::Dot => {
                 renderer.fill_quad(
@@ -130,11 +153,18 @@ where
                 );
             }
             QuadIconKind::BrandMark => {
-                stroke_rect(renderer, 2.0, 5.0, 20.0, 14.0, 3.5, stroke);
-                for x in [5.5, 9.1, 12.7, 16.3] {
-                    fill_rect(renderer, x, 8.6, 2.2, 2.2, 0.7);
+                // SilentInput logo: rounded square + northeast arrow + corner dot
+                stroke_rect(renderer, 2.2, 2.2, 19.6, 19.6, 4.3, (1.75 * s).max(1.4));
+                fill_rect(renderer, 9.8, 8.0, 6.2, 1.65, 0.55);
+                fill_rect(renderer, 14.35, 8.0, 1.65, 6.2, 0.55);
+                let steps = 24;
+                for i in 0..=steps {
+                    let t = i as f32 / steps as f32;
+                    let cx = 8.58 + (14.8 - 8.58) * t;
+                    let cy = 15.42 + (9.2 - 15.42) * t;
+                    fill_circle(renderer, cx, cy, 1.65);
                 }
-                fill_rect(renderer, 6.8, 13.0, 10.4, 2.0, 1.0);
+                fill_circle(renderer, 18.2, 18.2, 2.0);
             }
             QuadIconKind::Logs => {
                 stroke_rect(renderer, 4.5, 3.0, 15.0, 18.0, 3.0, stroke);
@@ -170,6 +200,9 @@ where
                 fill_rect(renderer, 11.0, 11.1, 10.0, 1.8, 0.9);
                 fill_rect(renderer, 15.8, 12.2, 1.8, 3.2, 0.8);
                 fill_rect(renderer, 19.2, 12.2, 1.8, 4.2, 0.8);
+            }
+            QuadIconKind::Minimize => {
+                fill_rect(renderer, 5.0, 11.2, 14.0, 1.7, 0.85);
             }
         }
     }
@@ -254,6 +287,17 @@ pub fn icon<'a, Message: 'a>(kind: IconKind, size: f32, color: Color) -> Element
         .center_x(Length::Fixed(size))
         .center_y(Length::Fixed(size))
         .into(),
+        IconKind::Minimize => Element::new(QuadIcon {
+            kind: QuadIconKind::Minimize,
+            size,
+            color,
+        }),
+        IconKind::Close => container(text("×").size((size * 0.95).round()).color(color))
+            .width(Length::Fixed(size))
+            .height(Length::Fixed(size))
+            .center_x(Length::Fixed(size))
+            .center_y(Length::Fixed(size))
+            .into(),
     }
 }
 

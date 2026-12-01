@@ -1,5 +1,10 @@
 use std::fmt;
 
+use silentinput_core::i18n::Locale;
+
+use crate::messages;
+use crate::style::{DarkThemePreset, LightThemePreset};
+
 #[derive(Debug, Clone)]
 pub struct PickOption {
     pub key: &'static str,
@@ -20,96 +25,108 @@ impl fmt::Display for PickOption {
     }
 }
 
-pub fn expire_options(is_zh: bool) -> Vec<PickOption> {
+pub fn expire_options(locale: Locale) -> Vec<PickOption> {
     vec![
         PickOption {
             key: "never",
-            label: if is_zh { "永不过期" } else { "Never" },
+            label: messages::OPT_EXPIRE_NEVER.get(locale),
         },
         PickOption {
             key: "24h",
-            label: if is_zh { "24 小时" } else { "24 hours" },
+            label: messages::OPT_EXPIRE_24H.get(locale),
         },
         PickOption {
             key: "7d",
-            label: if is_zh { "7 天" } else { "7 days" },
+            label: messages::OPT_EXPIRE_7D.get(locale),
         },
         PickOption {
             key: "1h",
-            label: if is_zh { "1 小时" } else { "1 hour" },
+            label: messages::OPT_EXPIRE_1H.get(locale),
         },
     ]
 }
 
-pub fn acl_mode_options(is_zh: bool) -> Vec<PickOption> {
+pub fn acl_mode_options(locale: Locale) -> Vec<PickOption> {
     vec![
         PickOption {
             key: "whitelist",
-            label: if is_zh { "白名单" } else { "Whitelist" },
+            label: messages::OPT_ACL_WHITELIST.get(locale),
         },
         PickOption {
             key: "blacklist",
-            label: if is_zh { "黑名单" } else { "Blacklist" },
+            label: messages::OPT_ACL_BLACKLIST.get(locale),
         },
         PickOption {
             key: "all",
-            label: if is_zh {
-                "允许所有网络"
-            } else {
-                "Allow all"
-            },
+            label: messages::OPT_ACL_ALL.get(locale),
         },
         PickOption {
             key: "localhost_only",
-            label: if is_zh {
-                "仅限本机 USB"
-            } else {
-                "Localhost USB"
-            },
+            label: messages::OPT_ACL_LOCALHOST.get(locale),
         },
     ]
 }
 
-pub fn language_options(is_zh: bool) -> Vec<PickOption> {
+pub fn language_options(locale: Locale) -> Vec<PickOption> {
     vec![
         PickOption {
             key: "system",
-            label: if is_zh {
-                "跟随系统"
-            } else {
-                "Follow System"
-            },
+            label: messages::OPT_FOLLOW_SYSTEM.get(locale),
         },
         PickOption {
             key: "zh",
-            label: "简体中文",
+            label: Locale::ZhHans.native_name(),
+        },
+        PickOption {
+            key: "zh-hant",
+            label: Locale::ZhHant.native_name(),
         },
         PickOption {
             key: "en",
-            label: "English",
+            label: Locale::En.native_name(),
+        },
+        PickOption {
+            key: "pl",
+            label: Locale::Pl.native_name(),
         },
     ]
 }
 
-pub fn theme_options(is_zh: bool) -> Vec<PickOption> {
+pub fn theme_options(locale: Locale) -> Vec<PickOption> {
     vec![
         PickOption {
             key: "system",
-            label: if is_zh {
-                "跟随系统"
-            } else {
-                "Follow System"
-            },
+            label: messages::OPT_FOLLOW_SYSTEM.get(locale),
         },
         PickOption {
             key: "light",
-            label: if is_zh { "浅色" } else { "Light" },
+            label: messages::OPT_THEME_LIGHT.get(locale),
         },
         PickOption {
             key: "dark",
-            label: if is_zh { "深色" } else { "Dark" },
+            label: messages::OPT_THEME_DARK.get(locale),
         },
     ]
+}
+
+pub fn light_theme_preset_options() -> Vec<PickOption> {
+    LightThemePreset::ALL
+        .iter()
+        .map(|preset| PickOption {
+            key: preset.key(),
+            label: preset.display_name(),
+        })
+        .collect()
+}
+
+pub fn dark_theme_preset_options() -> Vec<PickOption> {
+    DarkThemePreset::ALL
+        .iter()
+        .map(|preset| PickOption {
+            key: preset.key(),
+            label: preset.display_name(),
+        })
+        .collect()
 }
 
 pub fn find_option(options: &[PickOption], key: &str) -> Option<PickOption> {

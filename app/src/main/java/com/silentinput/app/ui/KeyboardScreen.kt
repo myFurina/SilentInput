@@ -62,10 +62,13 @@ fun KeyboardScreen(
         onDispose {}
     }
 
-    var ctrlActive by rememberSaveable { mutableStateOf(false) }
-    var altActive by rememberSaveable { mutableStateOf(false) }
-    var shiftActive by rememberSaveable { mutableStateOf(false) }
-    var superActive by rememberSaveable { mutableStateOf(false) }
+    val modifierState = rememberKeyboardModifierState()
+    val dispatcher = rememberKeyboardKeyDispatcher(
+        isHapticEnabled = isHapticEnabled,
+        modifierState = modifierState,
+        onSendKey = onSendKey
+    )
+
     var showFullKeyboard by rememberSaveable { mutableStateOf(false) }
     var miniKeyboardTab by rememberSaveable { mutableIntStateOf(0) } // 0: A-Z/0-9, 1: F1-F12/Nav
     val scrollState = rememberScrollState()
@@ -85,39 +88,11 @@ fun KeyboardScreen(
         prevShowFullKeyboard = showFullKeyboard
     }
 
-    fun triggerHaptic() {
-        if (isHapticEnabled) {
-            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        }
-    }
-
-    fun clearModifiers() {
-        ctrlActive = false
-        altActive = false
-        shiftActive = false
-        superActive = false
-    }
-
-    fun sendKey(keyName: String, clearModifiersAfter: Boolean = true) {
-        triggerHaptic()
-        val fullKey = ProtocolPayloads.formatKeyWithModifiers(
-            keyName = keyName,
-            ctrl = ctrlActive,
-            alt = altActive,
-            shift = shiftActive,
-            superKey = superActive
-        )
-        onSendKey(fullKey)
-        // Auto release sticky modifiers after action
-        if (clearModifiersAfter) {
-            clearModifiers()
-        }
-    }
-
-    fun sendDirectShortcut(name: String) {
-        triggerHaptic()
-        onSendKey(name)
-    }
+    fun triggerHaptic() = dispatcher.triggerTapHaptic()
+    fun clearModifiers() = modifierState.clearModifiers()
+    fun sendKey(keyName: String, clearModifiersAfter: Boolean = true) =
+        dispatcher.sendKey(keyName, clearModifiersAfter)
+    fun sendDirectShortcut(name: String) = dispatcher.sendDirectShortcut(name)
 
     Column(
         modifier = Modifier
@@ -217,10 +192,10 @@ fun KeyboardScreen(
         // 2. Modifiers
         val activeModifiersPrefix = ProtocolPayloads.formatKeyWithModifiers(
             keyName = "",
-            ctrl = ctrlActive,
-            alt = altActive,
-            shift = shiftActive,
-            superKey = superActive
+            ctrl = modifierState.ctrlActive,
+            alt = modifierState.altActive,
+            shift = modifierState.shiftActive,
+            superKey = modifierState.superActive
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -253,17 +228,17 @@ fun KeyboardScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ModifierToggleButton("Ctrl", ctrlActive, Modifier.weight(1f)) {
-                triggerHaptic(); ctrlActive = !ctrlActive
+            ModifierToggleButton("Ctrl", modifierState.ctrlActive, Modifier.weight(1f)) {
+                triggerHaptic(); modifierState.ctrlActive = !modifierState.ctrlActive
             }
-            ModifierToggleButton("Alt", altActive, Modifier.weight(1f)) {
-                triggerHaptic(); altActive = !altActive
+            ModifierToggleButton("Alt", modifierState.altActive, Modifier.weight(1f)) {
+                triggerHaptic(); modifierState.altActive = !modifierState.altActive
             }
-            ModifierToggleButton("Shift", shiftActive, Modifier.weight(1f)) {
-                triggerHaptic(); shiftActive = !shiftActive
+            ModifierToggleButton("Shift", modifierState.shiftActive, Modifier.weight(1f)) {
+                triggerHaptic(); modifierState.shiftActive = !modifierState.shiftActive
             }
-            ModifierToggleButton("Win", superActive, Modifier.weight(1f)) {
-                triggerHaptic(); superActive = !superActive
+            ModifierToggleButton("Win", modifierState.superActive, Modifier.weight(1f)) {
+                triggerHaptic(); modifierState.superActive = !modifierState.superActive
             }
         }
 

@@ -5,13 +5,17 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
@@ -20,13 +24,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.silentinput.app.model.AppLanguage
+import com.silentinput.app.model.DarkThemePreset
 import com.silentinput.app.model.ImeSwitchShortcut
+import com.silentinput.app.model.LightThemePreset
 import com.silentinput.app.model.QuickEditKeys
 import com.silentinput.app.ui.theme.SilentMotion
+import com.silentinput.app.ui.theme.darkPaletteFor
+import com.silentinput.app.ui.theme.lightPaletteFor
 import com.silentinput.app.ui.theme.pressScale
 import com.silentinput.app.viewmodel.MainViewModel
 
@@ -38,6 +48,8 @@ internal fun MoreSettingsSectionContent(
 ) {
     val isHapticEnabled by viewModel.isHapticEnabled.collectAsState()
     val isDarkMode by viewModel.isDarkMode.collectAsState()
+    val lightThemePreset by viewModel.lightThemePreset.collectAsState()
+    val darkThemePreset by viewModel.darkThemePreset.collectAsState()
     val appLanguage by viewModel.appLanguage.collectAsState()
     val showInlineTrackpadInText by viewModel.showInlineTrackpadInText.collectAsState()
     val showSnippetsInText by viewModel.showSnippetsInText.collectAsState()
@@ -72,6 +84,14 @@ internal fun MoreSettingsSectionContent(
             subtitle = strings.darkModeSubtitle,
             checked = isDarkMode,
             onCheckedChange = { viewModel.toggleDarkMode() }
+        )
+
+        ThemePalettePickerRow(
+            isDarkMode = isDarkMode,
+            lightPreset = lightThemePreset,
+            darkPreset = darkThemePreset,
+            onSelectLightPreset = { viewModel.setLightThemePreset(it) },
+            onSelectDarkPreset = { viewModel.setDarkThemePreset(it) }
         )
 
         SectionDivider()
@@ -147,35 +167,282 @@ internal fun MoreSettingsSectionContent(
 }
 
 @Composable
+private fun ThemePalettePickerRow(
+    isDarkMode: Boolean,
+    lightPreset: LightThemePreset,
+    darkPreset: DarkThemePreset,
+    onSelectLightPreset: (LightThemePreset) -> Unit,
+    onSelectDarkPreset: (DarkThemePreset) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var expanded by remember { mutableStateOf(false) }
+
+    val labelTitle = if (isDarkMode) strings.darkThemeTitle else strings.lightThemeTitle
+    val activeName = if (isDarkMode) darkPreset.displayName else lightPreset.displayName
+    val activeSwatches = if (isDarkMode) {
+        darkPaletteFor(darkPreset).previewSwatches
+    } else {
+        lightPaletteFor(lightPreset).previewSwatches
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = labelTitle,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(end = 8.dp)
+        )
+
+        Box {
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { expanded = true },
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ThemeSwatchDots(swatches = activeSwatches)
+                    Text(
+                        text = activeName,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = Icons.Default.ArrowDropDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.widthIn(min = 210.dp)
+            ) {
+                if (isDarkMode) {
+                    DarkThemePreset.values().forEach { preset ->
+                        ThemePaletteMenuItem(
+                            name = preset.displayName,
+                            swatches = darkPaletteFor(preset).previewSwatches,
+                            selected = preset == darkPreset,
+                            onClick = {
+                                onSelectDarkPreset(preset)
+                                expanded = false
+                            }
+                        )
+                    }
+                } else {
+                    LightThemePreset.values().forEach { preset ->
+                        ThemePaletteMenuItem(
+                            name = preset.displayName,
+                            swatches = lightPaletteFor(preset).previewSwatches,
+                            selected = preset == lightPreset,
+                            onClick = {
+                                onSelectLightPreset(preset)
+                                expanded = false
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemePaletteMenuItem(
+    name: String,
+    swatches: List<Color>,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    DropdownMenuItem(
+        text = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (selected) {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        } else {
+                            Color.Transparent
+                        }
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ThemeSwatchDots(swatches = swatches)
+                    Text(
+                        text = name,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        },
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 1.dp)
+    )
+}
+
+@Composable
+private fun ThemeSwatchDots(swatches: List<Color>) {
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        swatches.forEach { swatch ->
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(swatch)
+                    .border(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
 private fun LanguageSettingRow(
     selectedLanguage: AppLanguage,
     onSelectLanguage: (AppLanguage) -> Unit
 ) {
     val strings = LocalAppStrings.current
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(strings.languageSettingTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            LanguageOptionChip(
-                label = strings.languageOptionSystem,
-                selected = selectedLanguage == AppLanguage.SYSTEM,
-                modifier = Modifier.weight(1.45f),
-                onClick = { onSelectLanguage(AppLanguage.SYSTEM) }
-            )
-            LanguageOptionChip(
-                label = strings.languageOptionZh,
-                selected = selectedLanguage == AppLanguage.ZH,
-                modifier = Modifier.weight(0.95f),
-                onClick = { onSelectLanguage(AppLanguage.ZH) }
-            )
-            LanguageOptionChip(
-                label = strings.languageOptionEn,
-                selected = selectedLanguage == AppLanguage.EN,
-                modifier = Modifier.weight(0.85f),
-                onClick = { onSelectLanguage(AppLanguage.EN) }
-            )
+    var expanded by remember { mutableStateOf(false) }
+
+    val options = listOf(
+        AppLanguage.SYSTEM to strings.languageOptionSystem,
+        AppLanguage.ZH to strings.languageOptionZh,
+        AppLanguage.ZH_HANT to strings.languageOptionZhHant,
+        AppLanguage.EN to strings.languageOptionEn,
+        AppLanguage.PL to strings.languageOptionPl
+    )
+    val activeLabel = options.firstOrNull { it.first == selectedLanguage }?.second
+        ?: strings.languageOptionSystem
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = strings.languageSettingTitle,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(end = 8.dp)
+        )
+
+        Box {
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { expanded = true },
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = activeLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = Icons.Default.ArrowDropDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.widthIn(min = 190.dp)
+            ) {
+                options.forEach { (lang, label) ->
+                    val isSelected = lang == selectedLanguage
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        },
+                        onClick = {
+                            onSelectLanguage(lang)
+                            expanded = false
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
         }
     }
 }
