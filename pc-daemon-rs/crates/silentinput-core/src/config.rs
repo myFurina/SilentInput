@@ -89,6 +89,8 @@ pub struct SilentInputConfig {
     pub whitelist: Vec<String>,
     #[serde(default)]
     pub blacklist: Vec<String>,
+    #[serde(default)]
+    pub blocked_bluetooth_devices: Vec<String>,
     #[serde(default = "default_gui_language")]
     pub gui_language: String,
     #[serde(default = "default_gui_theme")]
@@ -116,6 +118,7 @@ impl Default for SilentInputConfig {
             access_control_mode: default_access_control_mode(),
             whitelist: default_whitelist(),
             blacklist: Vec::new(),
+            blocked_bluetooth_devices: Vec::new(),
             gui_language: default_gui_language(),
             gui_theme: default_gui_theme(),
             gui_light_theme_preset: default_gui_light_theme_preset(),
@@ -341,6 +344,60 @@ pub fn get_token_status_text_at(
 
 pub fn get_token_status_text(config: &SilentInputConfig, locale: Locale) -> String {
     get_token_status_text_at(config, locale, unix_timestamp_secs())
+}
+
+/// Concise countdown text for GUI settings where the duration dropdown is already shown.
+pub fn get_token_remaining_text_at(
+    config: &SilentInputConfig,
+    locale: Locale,
+    now_secs: f64,
+) -> Option<String> {
+    let mode = config.token_expire_mode.as_str();
+    if mode == "never" {
+        return None;
+    }
+    let expire_sec = get_token_expire_seconds(mode);
+    if expire_sec == 0 || config.token_created_at <= 0.0 {
+        return None;
+    }
+    let remaining = (expire_sec as f64) - (now_secs - config.token_created_at);
+    if remaining <= 0.0 {
+        return Some(
+            ltxt(
+                "已到期，下次连接时轮换",
+                "已到期，下次連線時輪換",
+                "Expired, rotates on next connect",
+                "Wygasł, zmiana przy kolejnym połączeniu",
+            )
+            .get(locale)
+            .to_string(),
+        );
+    }
+
+    let total_secs = remaining as u64;
+    let hours = total_secs / 3600;
+    let minutes = (total_secs % 3600) / 60;
+    Some(if hours > 0 {
+        ltxt(
+            "剩余 {0}小时{1}分",
+            "剩餘 {0}小時{1}分",
+            "{0}h {1}m left",
+            "Pozostało {0}h {1}m",
+        )
+        .fmt2(locale, &hours, &minutes)
+    } else {
+        ltxt(
+            "剩余 {0}分钟",
+            "剩餘 {0}分鐘",
+            "{0}m left",
+            "Pozostało {0}m",
+        )
+        .fmt1(locale, &minutes)
+    })
+}
+
+pub fn get_token_remaining_text(config: &SilentInputConfig, locale: Locale) -> Option<String> {
+    get_token_remaining_text_at(config, locale, unix_timestamp_secs())
 }
 
 pub fn ensure_config_dir_at(paths: &SilentInputPaths) -> std::io::Result<()> {

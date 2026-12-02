@@ -278,10 +278,17 @@ internal class KeyBackedAppStrings(
         { address -> s("bt_computer_device", address) }
     override val btRowConnecting: String get() = s("bt_row_connecting")
     override val btRowConnect: String get() = s("bt_row_connect")
+    override val btShowMoreDevices: (count: Int) -> String =
+        { count -> s("bt_show_more_devices", count) }
+    override val btHideMoreDevices: String get() = s("bt_hide_more_devices")
     override val collapseDesc: String get() = s("collapse_desc")
     override val expandDesc: String get() = s("expand_desc")
 
     // More Settings & Language
+    override val settingsSectionAppearance: String get() = s("settings_section_appearance")
+    override val settingsSectionInput: String get() = s("settings_section_input")
+    override val settingsSectionTextTools: String get() = s("settings_section_text_tools")
+    override val lanManualConfigTitle: String get() = s("lan_manual_config_title")
     override val moreSettingsTitle: String get() = s("more_settings_title")
     override val moreSettingsSummary: (silentOn: Boolean, darkOn: Boolean, langLabel: String, snippetCount: Int) -> String =
         { silentOn, darkOn, langLabel, snippetCount ->
@@ -304,18 +311,13 @@ internal class KeyBackedAppStrings(
     override val languageShortZhHant: String get() = s("language_short_zh_hant")
     override val languageShortEn: String get() = s("language_short_en")
     override val languageShortPl: String get() = s("language_short_pl")
-    override val silentModeTitle: String get() = s("silent_mode_title")
-    override val silentModeSubtitle: String get() = s("silent_mode_subtitle")
+    override val hapticFeedbackTitle: String get() = s("haptic_feedback_title")
     override val darkModeTitle: String get() = s("dark_mode_title")
     override val darkModeSubtitle: String get() = s("dark_mode_subtitle")
     override val lightThemeTitle: String get() = s("light_theme_title")
     override val darkThemeTitle: String get() = s("dark_theme_title")
     override val inlineTrackpadTitle: String get() = s("inline_trackpad_title")
     override val inlineTrackpadSubtitle: String get() = s("inline_trackpad_subtitle")
-    override val nativeTouchpadTitle: String get() = s("native_touchpad_title")
-    override val nativeTouchpadSubtitle: String get() = s("native_touchpad_subtitle")
-    override val naturalScrollingTitle: String get() = s("natural_scrolling_title")
-    override val naturalScrollingSubtitle: String get() = s("natural_scrolling_subtitle")
     override val imeSwitchTitle: String get() = s("ime_switch_title")
     override val imeSwitchSubtitle: String get() = s("ime_switch_subtitle")
     override val imeSwitchPresetCustom: String get() = s("ime_switch_preset_custom")

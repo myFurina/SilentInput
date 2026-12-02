@@ -5,9 +5,11 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,16 +17,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.input.pointer.pointerInteropFilter
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.silentinput.app.model.NativeTouchpadKinematics
@@ -53,11 +51,11 @@ fun TrackpadScreen(
     onTuningChange: (TrackpadTuningConfig) -> Unit,
     onTuningChangeFinished: () -> Unit = {},
     onResetTuning: () -> Unit = {},
-    naturalScrolling: Boolean = true,
     hiResScroll: Boolean = false,
     isHapticEnabled: Boolean = false,
     isConnected: Boolean = true,
     isLeftHeld: Boolean = false,
+    heldModifiers: Set<String> = emptySet(),
     nativeTouchpadActive: Boolean = false,
     touchpadMaxCoord: Int = NativeTouchpadMapper.LEGACY_MAX_COORD,
     onMouseMove: (dx: Float, dy: Float) -> Unit,
@@ -65,6 +63,7 @@ fun TrackpadScreen(
     onMouseScroll: (wheel: Float, hwheel: Float) -> Unit,
     onTouchpadFrame: (List<TouchpadContact>, Boolean, Long) -> Unit = { _, _, _ -> },
     onLeftMouseHoldChange: (Boolean) -> Unit = {},
+    onToggleModifierHold: (String) -> Unit = {},
     onSendKey: (String) -> Unit = {}
 ) {
     val view = LocalView.current
@@ -99,117 +98,69 @@ fun TrackpadScreen(
             .fillMaxSize()
             .padding(12.dp)
     ) {
-        // Quick selection, screenshot, and pro tuning toolbar
+        // Unified quick modifiers, drag selection, screenshot, and pro tuning toolbar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val dragSelectInteraction = remember { MutableInteractionSource() }
+            val ctrlHeld = "ctrl" in heldModifiers
+            val shiftHeld = "shift" in heldModifiers
             val dragSelectEnabled = isConnected || isLeftHeld
-            val dragSelectContainer by animateColorAsState(
-                targetValue = if (isLeftHeld) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                animationSpec = tween(SilentMotion.DURATION_STATE_MS),
-                label = "dragSelectBg"
-            )
-            val dragSelectContent by animateColorAsState(
-                targetValue = if (isLeftHeld) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                animationSpec = tween(SilentMotion.DURATION_STATE_MS),
-                label = "dragSelectFg"
-            )
-            Button(
-                onClick = { setLeftHold(!isLeftHeld) },
-                enabled = dragSelectEnabled,
-                interactionSource = dragSelectInteraction,
-                modifier = Modifier
-                    .weight(1.25f)
-                    .height(42.dp)
-                    .pressScale(dragSelectInteraction, pressedScale = 0.96f, enabled = dragSelectEnabled),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = dragSelectContainer,
-                    contentColor = dragSelectContent
-                ),
-                contentPadding = PaddingValues(horizontal = 8.dp)
-            ) {
-                Text(
-                    text = if (isLeftHeld) strings.tpHoldingLeftBtn else strings.tpDragSelectBtn,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            }
 
-            val screenshotInteraction = remember { MutableInteractionSource() }
-            OutlinedButton(
+            TrackpadToolbarButton(
+                label = "Ctrl",
+                active = ctrlHeld,
+                enabled = isConnected || ctrlHeld,
+                modifier = Modifier.weight(0.62f),
+                onClick = {
+                    if (isHapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    onToggleModifierHold("ctrl")
+                }
+            )
+            TrackpadToolbarButton(
+                label = "Shift",
+                active = shiftHeld,
+                enabled = isConnected || shiftHeld,
+                modifier = Modifier.weight(0.68f),
+                onClick = {
+                    if (isHapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    onToggleModifierHold("shift")
+                }
+            )
+            TrackpadToolbarButton(
+                label = if (isLeftHeld) strings.tpHoldingLeftBtn else strings.tpDragSelectBtn,
+                active = isLeftHeld,
+                enabled = dragSelectEnabled,
+                modifier = Modifier.weight(1.05f),
+                onClick = { setLeftHold(!isLeftHeld) }
+            )
+            TrackpadToolbarButton(
+                label = strings.tpScreenshotBtn,
+                active = false,
+                enabled = true,
+                modifier = Modifier.weight(0.72f),
                 onClick = {
                     if (isHapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     onSendKey("prtsc")
-                },
-                interactionSource = screenshotInteraction,
-                modifier = Modifier
-                    .weight(0.85f)
-                    .height(42.dp)
-                    .pressScale(screenshotInteraction, pressedScale = 0.96f),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp)
-            ) {
-                Text(strings.tpScreenshotBtn, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            }
-
-            val tuneInteraction = remember { MutableInteractionSource() }
-            val tuneBg by animateColorAsState(
-                targetValue = if (showProTuningDeck) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surface
-                },
-                animationSpec = tween(SilentMotion.DURATION_STATE_MS),
-                label = "tuneBtnBg"
+                }
             )
-            OutlinedButton(
+            TrackpadToolbarButton(
+                label = "${strings.tpTuning.proTuneBtn} ${String.format(Locale.US, "%.2fx", tuning.pointerSpeed)}",
+                active = showProTuningDeck,
+                enabled = true,
+                modifier = Modifier.weight(1.15f),
                 onClick = {
                     if (isHapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     showProTuningDeck = !showProTuningDeck
-                },
-                interactionSource = tuneInteraction,
-                modifier = Modifier
-                    .weight(1.05f)
-                    .height(42.dp)
-                    .pressScale(tuneInteraction, pressedScale = 0.96f),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = tuneBg,
-                    contentColor = if (showProTuningDeck) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    }
-                ),
-                border = BorderStroke(
-                    width = if (showProTuningDeck) 1.5.dp else 1.dp,
-                    color = if (showProTuningDeck) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                    }
-                ),
-                contentPadding = PaddingValues(horizontal = 6.dp)
-            ) {
-                Text(
-                    text = "${strings.tpTuning.proTuneBtn} ${String.format(Locale.US, "%.2fx", tuning.pointerSpeed)}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            }
+                }
+            )
         }
 
         TrackpadSurface(
             sensitivity = tuning.toLegacySensitivity(),
             tuning = tuning,
-            naturalScrolling = naturalScrolling,
             hiResScroll = hiResScroll,
             isHapticEnabled = isHapticEnabled,
             nativeTouchpadActive = nativeTouchpadActive,
@@ -260,65 +211,175 @@ fun TrackpadScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Mouse Buttons
-        Row(
+        // Unified Laptop-Style Split Mouse Click Bar
+        val leftBtnInteraction = remember { MutableInteractionSource() }
+        val rightBtnInteraction = remember { MutableInteractionSource() }
+        val leftHalfBg by animateColorAsState(
+            targetValue = if (isLeftHeld) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                Color.Transparent
+            },
+            animationSpec = tween(SilentMotion.DURATION_STATE_MS),
+            label = "leftSplitBg"
+        )
+        val leftHalfFg by animateColorAsState(
+            targetValue = if (isLeftHeld) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            animationSpec = tween(SilentMotion.DURATION_STATE_MS),
+            label = "leftSplitFg"
+        )
+        val clickBarShape = RoundedCornerShape(14.dp)
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .height(58.dp),
+            shape = clickBarShape,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f),
+            border = BorderStroke(
+                width = if (isLeftHeld) 1.5.dp else 1.dp,
+                color = if (isLeftHeld) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+                }
+            )
         ) {
-            val leftBtnInteraction = remember { MutableInteractionSource() }
-            val leftBtnContainer by animateColorAsState(
-                targetValue = if (isLeftHeld) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-                animationSpec = tween(SilentMotion.DURATION_STATE_MS),
-                label = "leftBtnBg"
-            )
-            val leftBtnContent by animateColorAsState(
-                targetValue = if (isLeftHeld) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
-                animationSpec = tween(SilentMotion.DURATION_STATE_MS),
-                label = "leftBtnFg"
-            )
-            Button(
-                onClick = {
-                    if (isLeftHeld) {
-                        setLeftHold(false)
-                    } else {
-                        if (isHapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        onMouseClick("left")
-                    }
-                },
-                interactionSource = leftBtnInteraction,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .pressScale(leftBtnInteraction, pressedScale = 0.96f),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = leftBtnContainer)
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (isLeftHeld) strings.tpReleaseLeftBtn else strings.tpLeftBtn,
-                    fontWeight = FontWeight.Bold,
-                    color = leftBtnContent
-                )
-            }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .pressScale(leftBtnInteraction, pressedScale = 0.97f)
+                        .background(leftHalfBg)
+                        .clickable(
+                            interactionSource = leftBtnInteraction,
+                            indication = LocalIndication.current,
+                            onClick = {
+                                if (isLeftHeld) {
+                                    setLeftHold(false)
+                                } else {
+                                    if (isHapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    onMouseClick("left")
+                                }
+                            }
+                        )
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isLeftHeld) strings.tpReleaseLeftBtn else strings.tpLeftBtn,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = leftHalfFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
-            val rightBtnInteraction = remember { MutableInteractionSource() }
-            Button(
-                onClick = {
-                    if (isHapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    onMouseClick("right")
-                },
-                interactionSource = rightBtnInteraction,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .pressScale(rightBtnInteraction, pressedScale = 0.96f),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-            ) {
-                Text(strings.tpRightBtn, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight(0.54f)
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .pressScale(rightBtnInteraction, pressedScale = 0.97f)
+                        .clickable(
+                            interactionSource = rightBtnInteraction,
+                            indication = LocalIndication.current,
+                            onClick = {
+                                if (isHapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                onMouseClick("right")
+                            }
+                        )
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = strings.tpRightBtn,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun TrackpadToolbarButton(
+    label: String,
+    active: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val bgColor by animateColorAsState(
+        targetValue = if (active) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        animationSpec = tween(SilentMotion.DURATION_STATE_MS),
+        label = "toolbarBtnBg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (active) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = tween(SilentMotion.DURATION_STATE_MS),
+        label = "toolbarBtnFg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (active) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+        },
+        animationSpec = tween(SilentMotion.DURATION_STATE_MS),
+        label = "toolbarBtnBorder"
+    )
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interactionSource,
+        modifier = modifier
+            .height(38.dp)
+            .pressScale(interactionSource, pressedScale = 0.96f, enabled = enabled),
+        shape = RoundedCornerShape(10.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = bgColor,
+            contentColor = fgColor,
+            disabledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        ),
+        border = BorderStroke(if (active) 1.25.dp else 1.dp, borderColor),
+        contentPadding = PaddingValues(horizontal = 4.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

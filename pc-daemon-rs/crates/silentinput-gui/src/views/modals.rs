@@ -7,14 +7,20 @@ use iced::{Alignment, Element, Length};
 use silentinput_core::acl::is_localhost_ip;
 use silentinput_core::pairing::get_qr_matrix;
 
+use crate::icons::{icon, IconKind};
 use crate::messages;
 use crate::style::{self};
 use crate::state::*;
+
+const GITHUB_REPO_URL: &str = "https://github.com/myFurina/SilentInput";
+const GITHUB_RELEASES_URL: &str = "https://github.com/myFurina/SilentInput/releases";
+const GITHUB_ISSUES_URL: &str = "https://github.com/myFurina/SilentInput/issues";
 
 impl ControlCenterState {
     pub(super) fn view_modal(&self, modal: &ModalView) -> Element<'_, Message> {
         let locale = self.locale;
         let palette = self.active_palette();
+        let primary = palette.text_primary;
         let muted = palette.text_muted;
         let warning = palette.warning;
         match modal {
@@ -94,58 +100,88 @@ impl ControlCenterState {
                     .into()
             }
 
-            ModalView::Help => container(
-                column![
-                    row![
-                        text(messages::MODAL_HELP_TITLE.get(locale)).size(17),
-                        space::horizontal(),
-                        button(text(messages::MODAL_CLOSE.get(locale)).size(12))
-                            .style(style::primary_button_style)
-                            .padding([5, 12])
-                            .on_press(Message::CloseModal),
-                    ]
-                    .align_y(Alignment::Center),
-                    container(
-                        scrollable(
-                            column![
-                                text(messages::MODAL_HELP_1_TITLE.get(locale)).size(14),
-                                text(messages::MODAL_HELP_1_BODY.get(locale))
-                                    .size(12)
-                                    .color(muted),
-
-                                space::vertical().height(8),
-                                text(messages::MODAL_HELP_2_TITLE.get(locale)).size(14),
-                                text(messages::MODAL_HELP_2_BODY.get(locale))
-                                    .size(12)
-                                    .color(muted),
-
-                                space::vertical().height(8),
-                                text(messages::MODAL_HELP_3_TITLE.get(locale)).size(14),
-                                text(messages::MODAL_HELP_3_BODY.get(locale))
-                                    .size(12)
-                                    .color(muted),
-
-                                space::vertical().height(8),
-                                text(messages::MODAL_HELP_4_TITLE.get(locale)).size(14),
-                                text(messages::MODAL_HELP_4_BODY.get(locale))
-                                    .size(12)
-                                    .color(muted),
+            ModalView::Help => {
+                let version_text =
+                    messages::HELP_ABOUT_VERSION.fmt1(locale, &env!("CARGO_PKG_VERSION"));
+                container(
+                    column![
+                        row![
+                            text(messages::MODAL_HELP_TITLE.get(locale)).size(17),
+                            space::horizontal(),
+                            button(text(messages::MODAL_CLOSE.get(locale)).size(12))
+                                .style(style::primary_button_style)
+                                .padding([5, 12])
+                                .on_press(Message::CloseModal),
+                        ]
+                        .align_y(Alignment::Center),
+                        column![
+                            icon(IconKind::BrandMark, 28.0, primary),
+                            text(version_text).size(13).color(muted),
+                            row![
+                                button(text(messages::HELP_REPO_LABEL.get(locale)).size(12))
+                                    .style(style::link_button_style)
+                                    .padding([4, 8])
+                                    .on_press(Message::OpenExternalUrl(GITHUB_REPO_URL)),
+                                text("·").size(12).color(muted),
+                                button(text(messages::HELP_RELEASES_LABEL.get(locale)).size(12))
+                                    .style(style::link_button_style)
+                                    .padding([4, 8])
+                                    .on_press(Message::OpenExternalUrl(GITHUB_RELEASES_URL)),
+                                text("·").size(12).color(muted),
+                                button(text(messages::HELP_ISSUES_LABEL.get(locale)).size(12))
+                                    .style(style::link_button_style)
+                                    .padding([4, 8])
+                                    .on_press(Message::OpenExternalUrl(GITHUB_ISSUES_URL)),
                             ]
-                            .spacing(6),
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                        ]
+                        .spacing(6)
+                        .align_x(Alignment::Center)
+                        .width(Length::Fill),
+                        container(
+                            scrollable(
+                                column![
+                                    text(messages::MODAL_HELP_1_TITLE.get(locale)).size(14),
+                                    text(messages::MODAL_HELP_1_BODY.get(locale))
+                                        .size(12)
+                                        .color(muted),
+
+                                    space::vertical().height(6),
+                                    text(messages::MODAL_HELP_2_TITLE.get(locale)).size(14),
+                                    text(messages::MODAL_HELP_2_BODY.get(locale))
+                                        .size(12)
+                                        .color(muted),
+
+                                    space::vertical().height(6),
+                                    text(messages::MODAL_HELP_3_TITLE.get(locale)).size(14),
+                                    text(messages::MODAL_HELP_3_BODY.get(locale))
+                                        .size(12)
+                                        .color(muted),
+
+                                    space::vertical().height(6),
+                                    text(messages::MODAL_HELP_4_TITLE.get(locale)).size(14),
+                                    text(messages::MODAL_HELP_4_BODY.get(locale))
+                                        .size(12)
+                                        .color(muted),
+                                ]
+                                .spacing(6),
+                            )
+                            .style(style::slim_scrollable_style)
+                            .height(Length::Fill),
                         )
-                        .height(Length::Fill),
-                    )
-                    .style(style::subtle_box_style)
-                    .padding(12)
-                    .width(Length::Fill)
-                    .height(Length::Fixed(320.0)),
-                ]
-                .spacing(12),
-            )
-            .style(style::card_style)
-            .padding(18)
-            .width(Length::Fixed(480.0))
-            .into(),
+                        .style(style::subtle_box_style)
+                        .padding(12)
+                        .width(Length::Fill)
+                        .height(Length::Fixed(245.0)),
+                    ]
+                    .spacing(12),
+                )
+                .style(style::card_style)
+                .padding(18)
+                .width(Length::Fixed(460.0))
+                .into()
+            }
 
             ModalView::ResetConfigConfirm => container(
                 column![
@@ -174,8 +210,9 @@ impl ControlCenterState {
             .into(),
 
             ModalView::DisconnectClientConfirm(client) => {
+                let is_bt = client.transport == "bluetooth";
                 let is_lan = client.transport != "usb"
-                    && client.transport != "bluetooth"
+                    && !is_bt
                     && !is_localhost_ip(&client.peer);
                 let kind = match client.transport.as_str() {
                     "usb" => "USB",
@@ -187,6 +224,8 @@ impl ControlCenterState {
                 let subtitle = messages::MODAL_KICK_TARGET.fmt2(locale, &client.peer, &kind);
                 let desc = if is_lan {
                     messages::MODAL_KICK_DESC_LAN.get(locale)
+                } else if is_bt {
+                    messages::MODAL_KICK_DESC_BT.get(locale)
                 } else {
                     messages::MODAL_KICK_DESC_LOCAL.get(locale)
                 };
@@ -199,6 +238,19 @@ impl ControlCenterState {
                         .on_press(Message::ConfirmDisconnectClientOnly(client.id)),
                 ]
                 .spacing(8);
+
+                if is_bt {
+                    actions = actions.push(
+                        button(text(messages::MODAL_KICK_BLOCK_BT.get(locale)).size(13))
+                            .style(style::warning_pill_button_style)
+                            .padding([8, 14])
+                            .width(Length::Fill)
+                            .on_press(Message::ConfirmDisconnectAndBlockBt {
+                                id: client.id,
+                                mac: client.peer.clone(),
+                            }),
+                    );
+                }
 
                 if is_lan {
                     actions = actions.push(
@@ -270,6 +322,7 @@ impl ControlCenterState {
                                 .size(12),
                         )
                         .id(self.log_scroll_id.clone())
+                        .style(style::slim_scrollable_style)
                         .height(Length::Fill),
                     )
                     .style(style::subtle_box_style)

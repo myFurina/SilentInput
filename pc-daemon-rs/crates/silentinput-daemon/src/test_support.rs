@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use evdev::{EventType, InputEvent};
-use silentinput_core::keymap::normalize_line_endings;
+use silentinput_core::keymap::{normalize_line_endings, resolve_key_combination};
 
 use crate::input::{
     decode_utf8_prefix_safe, BoxFuture, ClipboardBackup, ClipboardReadResult, InputController,
@@ -27,6 +27,7 @@ pub struct MockInputController {
     pub copied_texts: Mutex<Vec<String>>,
     pub slow_type_ms: AtomicU64,
     pub combos: Mutex<Vec<String>>,
+    pub held_key_ops: Mutex<Vec<(String, bool, u64)>>,
     pub uinput_events: Mutex<Vec<Vec<(u16, u16, i32)>>>,
     pub touchpad_frames: Mutex<Vec<(u64, Vec<TouchContact>)>>,
     pub touchpad_releases: Mutex<Vec<u64>>,
@@ -52,6 +53,7 @@ impl Default for MockInputController {
             copied_texts: Mutex::new(Vec::new()),
             slow_type_ms: AtomicU64::new(0),
             combos: Mutex::new(Vec::new()),
+            held_key_ops: Mutex::new(Vec::new()),
             uinput_events: Mutex::new(Vec::new()),
             touchpad_frames: Mutex::new(Vec::new()),
             touchpad_releases: Mutex::new(Vec::new()),
@@ -101,6 +103,21 @@ impl InputController for MockInputController {
         let combo_owned = combo.to_string();
         Box::pin(async move {
             self.combos.lock().unwrap().push(combo_owned);
+        })
+    }
+
+    fn set_key_hold<'a>(&'a self, combo: &'a str, pressed: bool, conn_id: u64) -> BoxFuture<'a, ()> {
+        let combo_owned = combo.to_string();
+        Box::pin(async move {
+            self.held_key_ops
+                .lock()
+                .unwrap()
+                .push((combo_owned.clone(), pressed, conn_id));
+            if let Some(codes) = resolve_key_combination(&combo_owned) {
+                for code in codes {
+                    self.track_mouse_button(code.code(), pressed, conn_id);
+                }
+            }
         })
     }
 

@@ -2,9 +2,11 @@ package com.silentinput.app.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
@@ -23,7 +25,10 @@ internal fun DrawScope.drawTrackpadBackdrop(
     ydpi: Float,
     fallbackDensity: Float,
     palmGuardFillColor: Color,
-    palmGuardLineColor: Color
+    palmGuardLineColor: Color,
+    activeTouchPoints: List<Offset> = emptyList(),
+    touchGlowAlpha: Float = 0f,
+    touchGlowColor: Color = Color.Unspecified
 ) {
     if (minimalStyle && size.width > 0f && size.height > 0f) {
         val step = 16.dp.toPx()
@@ -115,6 +120,44 @@ internal fun DrawScope.drawTrackpadBackdrop(
                     strokeWidth = 1.dp.toPx()
                 )
             }
+        }
+    }
+    if (touchGlowAlpha > 0.01f && activeTouchPoints.isNotEmpty() && touchGlowColor != Color.Unspecified) {
+        val haloRadius = 42.dp.toPx()
+        val ringRadius = 11.dp.toPx()
+        val ringStroke = 1.25.dp.toPx()
+        if (activeTouchPoints.size >= 2) {
+            val lineColor = touchGlowColor.copy(alpha = 0.16f * touchGlowAlpha)
+            for (i in 0 until activeTouchPoints.lastIndex) {
+                drawLine(
+                    color = lineColor,
+                    start = activeTouchPoints[i],
+                    end = activeTouchPoints[i + 1],
+                    strokeWidth = 1.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+        for (pt in activeTouchPoints) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        touchGlowColor.copy(alpha = 0.24f * touchGlowAlpha),
+                        touchGlowColor.copy(alpha = 0.06f * touchGlowAlpha),
+                        Color.Transparent
+                    ),
+                    center = pt,
+                    radius = haloRadius
+                ),
+                radius = haloRadius,
+                center = pt
+            )
+            drawCircle(
+                color = touchGlowColor.copy(alpha = 0.36f * touchGlowAlpha),
+                radius = ringRadius,
+                center = pt,
+                style = Stroke(width = ringStroke)
+            )
         }
     }
 }

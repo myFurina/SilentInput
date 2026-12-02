@@ -29,24 +29,19 @@ class TrackpadAccumulatorTest {
     }
 
     @Test
-    fun `two finger scroll accumulates with divisor, respects natural scrolling, and resets cleanly`() {
+    fun `two finger scroll accumulates with divisor in natural scrolling mode and resets cleanly`() {
         val naturalAcc = TrackpadAccumulator()
-        // Natural scrolling (default = true): swiping fingers up (avgDy < 0) scrolls wheel down (-1)
+        // Natural scrolling: swiping fingers up (avgDy < 0) scrolls wheel down (-1)
         assertEquals(0, naturalAcc.addScrollDelta(avgDy = -14f, sensitivity = 1.0f))
         assertEquals(-1, naturalAcc.addScrollDelta(avgDy = -14f, sensitivity = 1.0f))
         assertEquals(0, naturalAcc.addScrollDelta(avgDy = 14f, sensitivity = 1.0f))
         assertEquals(1, naturalAcc.addScrollDelta(avgDy = 14f, sensitivity = 1.0f))
 
-        val traditionalAcc = TrackpadAccumulator()
-        // Traditional wheel mode (naturalScrolling = false): swiping up (avgDy < 0) emits +1 wheel
-        assertEquals(0, traditionalAcc.addScrollDelta(avgDy = -14f, sensitivity = 1.0f, naturalScrolling = false))
-        assertEquals(1, traditionalAcc.addScrollDelta(avgDy = -14f, sensitivity = 1.0f, naturalScrolling = false))
-
-        traditionalAcc.addMoveDelta(0.5f, 0.5f, sensitivity = 1.0f)
-        traditionalAcc.reset()
-        assertEquals(0f, traditionalAcc.accX, 0.0f)
-        assertEquals(0f, traditionalAcc.accY, 0.0f)
-        assertEquals(0f, traditionalAcc.accWheel, 0.0f)
+        naturalAcc.addMoveDelta(0.5f, 0.5f, sensitivity = 1.0f)
+        naturalAcc.reset()
+        assertEquals(0f, naturalAcc.accX, 0.0f)
+        assertEquals(0f, naturalAcc.accY, 0.0f)
+        assertEquals(0f, naturalAcc.accWheel, 0.0f)
     }
 
     @Test
@@ -87,8 +82,6 @@ class TrackpadAccumulatorTest {
         assertEquals(60, acc.addHiResScrollDelta(avgDy = 15f, density = 3.0f, sensitivity = 1.0f))
         // Sub-detent movement (2px at 3.0 density = 8 hi-res units) still scrolls immediately without waiting 28px
         assertEquals(8, acc.addHiResScrollDelta(avgDy = 2f, density = 3.0f, sensitivity = 1.0f))
-        // Traditional mode flips direction
-        assertEquals(-60, acc.addHiResScrollDelta(avgDy = 15f, density = 3.0f, sensitivity = 1.0f, naturalScrolling = false))
     }
 
     @Test
@@ -122,8 +115,7 @@ class TrackpadAccumulatorTest {
             count = 1,
             sampleTimeMs = 1008L,
             density = density,
-            sensitivity = 1.0f,
-            naturalScrolling = true
+            sensitivity = 1.0f
         )
         assertFalse(processor.isDragging)
         assertEquals(0, preDrag.moveDx)
@@ -138,8 +130,7 @@ class TrackpadAccumulatorTest {
             count = 1,
             sampleTimeMs = 1016L,
             density = density,
-            sensitivity = 1.0f,
-            naturalScrolling = true
+            sensitivity = 1.0f
         )
         assertTrue(processor.isDragging)
         assertTrue(dragStart.dragStartedNow)
@@ -192,8 +183,7 @@ class TrackpadAccumulatorTest {
             count = 1,
             sampleTimeMs = 4166L,
             density = 3.0f,
-            sensitivity = 1.0f,
-            naturalScrolling = true
+            sensitivity = 1.0f
         )
         assertTrue(dragOut.tapDragStarted)
         assertTrue(processor.isTapDragging)
@@ -233,7 +223,6 @@ class TrackpadAccumulatorTest {
             sampleTimeMs = 1016L,
             density = 3.0f,
             sensitivity = 1.0f,
-            naturalScrolling = true,
             hiResScroll = true
         )
         assertEquals(120, scrollOut.wheelDelta)
@@ -249,8 +238,7 @@ class TrackpadAccumulatorTest {
             count = 1,
             sampleTimeMs = 1024L,
             density = 3.0f,
-            sensitivity = 1.0f,
-            naturalScrolling = true
+            sensitivity = 1.0f
         )
         assertEquals(0, residualOut.moveDx)
         assertEquals(0, residualOut.moveDy)
@@ -288,8 +276,7 @@ class TrackpadAccumulatorTest {
             count = 2,
             sampleTimeMs = 1020L,
             density = 3.0f,
-            sensitivity = 1.0f,
-            naturalScrolling = true
+            sensitivity = 1.0f
         )
         assertEquals(0, out.wheelDelta)
         assertEquals(0, out.hwheelDelta)
@@ -322,7 +309,6 @@ class TrackpadAccumulatorTest {
             sampleTimeMs = 1016L,
             density = 3.0f,
             sensitivity = 1.0f,
-            naturalScrolling = true,
             hiResScroll = true
         )
         assertEquals(0, outNatural.wheelDelta)
@@ -330,15 +316,10 @@ class TrackpadAccumulatorTest {
         assertEquals(TrackpadGestureProcessor.TapAction.NONE, processor.onAllUp(timeMs = 1060L))
 
         val acc = TrackpadAccumulator()
-        // Traditional horizontal mode: swiping right (+30px at 3.0 density) -> +120
-        assertEquals(
-            120,
-            acc.addHiResHScrollDelta(avgDx = 30f, density = 3.0f, sensitivity = 1.0f, naturalScrolling = false)
-        )
-        // Legacy detent horizontal scroll
+        // Legacy detent horizontal scroll (natural mode: swiping right -> -1)
         assertEquals(
             -1,
-            acc.addHScrollDelta(avgDx = 28f, sensitivity = 1.0f, naturalScrolling = true, density = 3.0f)
+            acc.addHScrollDelta(avgDx = 28f, sensitivity = 1.0f, density = 3.0f)
         )
     }
 
@@ -355,7 +336,6 @@ class TrackpadAccumulatorTest {
             sampleTimeMs = 1016L,
             density = 3.0f,
             sensitivity = 1.0f,
-            naturalScrolling = true,
             hiResScroll = true
         )
         assertEquals(TrackpadGestureProcessor.TapAction.NONE, processor.onAllUp(timeMs = 1030L))
@@ -373,7 +353,6 @@ class TrackpadAccumulatorTest {
                 dtMs = 16f,
                 density = 3.0f,
                 sensitivity = 1.0f,
-                naturalScrolling = true,
                 hiResScroll = true,
                 accumulator = flingAcc
             )
@@ -405,7 +384,6 @@ class TrackpadAccumulatorTest {
             sampleTimeMs = 1012L,
             density = 3.0f,
             sensitivity = 1.0f,
-            naturalScrolling = true,
             hiResScroll = true
         )
         assertEquals(0, first.wheelDelta)
@@ -422,7 +400,6 @@ class TrackpadAccumulatorTest {
             sampleTimeMs = 1024L,
             density = 3.0f,
             sensitivity = 1.0f,
-            naturalScrolling = true,
             hiResScroll = true
         )
         assertEquals(0, second.wheelDelta)
@@ -461,8 +438,7 @@ class TrackpadAccumulatorTest {
                 count = 3,
                 sampleTimeMs = 1020L,
                 density = 3.0f,
-                sensitivity = 1.0f,
-                naturalScrolling = true
+                sensitivity = 1.0f
             )
             assertEquals(expected, firstOut.threeFingerGesture)
             assertEquals(0, firstOut.wheelDelta)
@@ -480,8 +456,7 @@ class TrackpadAccumulatorTest {
                 count = 3,
                 sampleTimeMs = 1040L,
                 density = 3.0f,
-                sensitivity = 1.0f,
-                naturalScrolling = true
+                sensitivity = 1.0f
             )
             assertEquals(null, secondOut.threeFingerGesture)
             assertEquals(TrackpadGestureProcessor.TapAction.NONE, processor.onAllUp(timeMs = 1080L))

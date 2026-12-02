@@ -79,6 +79,12 @@ define_messages! {
         "Disconnected and temporarily blocked {0}",
         "Rozłączono i tymczasowo zablokowano {0}"
     ),
+    TOAST_DISCONNECTED_BLOCKED_BT => (
+        "已断开并临时屏蔽蓝牙设备 {0}，可随时在主页解除",
+        "已中斷並暫時封鎖藍牙裝置 {0}，可隨時在首頁解除",
+        "Disconnected and temporarily blocked Bluetooth device {0}",
+        "Rozłączono i tymczasowo zablokowano Bluetooth {0}"
+    ),
     TOAST_DISCONNECTED_ROTATED => (
         "已断开连接并更换新配对密钥（主页二维码已更新）",
         "已中斷連線並更換新配對金鑰（首頁 QR Code 已更新）",
@@ -90,6 +96,24 @@ define_messages! {
         "已將 {0} 加入永久黑名單",
         "Added {0} to permanent blacklist",
         "Dodano {0} do stałej czarnej listy"
+    ),
+    TOAST_ADDED_PERMANENT_BT_BLOCKLIST => (
+        "已永久拉黑蓝牙设备 {0}",
+        "已永久封鎖藍牙裝置 {0}",
+        "Permanently blocked Bluetooth device {0}",
+        "Trwale zablokowano urządzenie Bluetooth {0}"
+    ),
+    TOAST_REMOVED_PERMANENT_BT_BLOCKLIST => (
+        "已移除蓝牙屏蔽: {0}",
+        "已移除藍牙封鎖: {0}",
+        "Unblocked Bluetooth device {0}",
+        "Usunięto blokadę Bluetooth {0}"
+    ),
+    TOAST_CLEARED_BT_BLOCKLIST => (
+        "已清空永久蓝牙屏蔽列表",
+        "已清空永久藍牙封鎖清單",
+        "Cleared permanent Bluetooth blocklist",
+        "Wyczyszczono stałą listę blokad Bluetooth"
     ),
     TOAST_CLEARED_BLACKLIST => (
         "已清空永久黑名单",
@@ -103,11 +127,23 @@ define_messages! {
         "Unblocked {0}",
         "Odblokowano {0}"
     ),
+    TOAST_UNBLOCKED_BT => (
+        "已解除蓝牙屏蔽 {0}",
+        "已解除藍牙封鎖 {0}",
+        "Unblocked Bluetooth device {0}",
+        "Odblokowano Bluetooth {0}"
+    ),
     TOAST_UNBLOCKED_ALL => (
         "已解除全部临时屏蔽",
         "已解除全部暫時封鎖",
-        "Unblocked all IPs",
-        "Odblokowano wszystkie adresy IP"
+        "Unblocked all blocked devices",
+        "Odblokowano wszystkie urządzenia"
+    ),
+    TOAST_URL_COPIED => (
+        "已复制链接: {0}",
+        "已複製連結: {0}",
+        "Copied link: {0}",
+        "Skopiowano link: {0}"
     ),
     TOAST_DISCONNECTED_ALL => (
         "已断开全部活跃连接",
@@ -258,21 +294,33 @@ define_messages! {
     AUTH_VERIFIED => ("已认证", "已驗證", "Verified", "Zweryfikowano"),
     AUTH_PENDING => ("认证中", "驗證中", "Pending", "Oczekuje"),
     HOME_KICK => ("断开", "中斷", "Kick", "Rozłącz"),
-    HOME_BLOCKED_IPS => (
-        "已临时屏蔽 IP ({0})",
-        "已暫時封鎖 IP ({0})",
-        "Temporarily Blocked IPs ({0})",
-        "Tymczasowo zablokowane IP ({0})"
+    HOME_BLOCKED_DEVICES => (
+        "已临时屏蔽 ({0})",
+        "已暫時封鎖 ({0})",
+        "Temporarily Blocked ({0})",
+        "Tymczasowo zablokowane ({0})"
+    ),
+    HOME_TAG_LAN_TEMP => (
+        "LAN IP · 重启服务后失效",
+        "LAN IP · 重啟服務後失效",
+        "LAN IP · Clears on restart",
+        "LAN IP · Znika po restarcie"
+    ),
+    HOME_TAG_BT_TEMP => (
+        "蓝牙 · 重启服务后失效",
+        "藍牙 · 重啟服務後失效",
+        "Bluetooth · Clears on restart",
+        "Bluetooth · Znika po restarcie"
     ),
     HOME_UNBLOCK_ALL => ("全部解除", "全部解除", "Unblock All", "Odblokuj wszystkie"),
-    HOME_CLEARS_ON_RESTART => (
-        "重启服务后失效",
-        "重啟服務後失效",
-        "Clears on restart",
-        "Znika po restarcie"
-    ),
     HOME_PERMANENT_BLOCK => ("永久屏蔽", "永久封鎖", "Permanent", "Na stałe"),
     HOME_UNBLOCK => ("解除", "解除", "Unblock", "Odblokuj"),
+
+    // Tooltips
+    TOOLTIP_LOGS => ("运行日志", "執行日誌", "Logs", "Logi"),
+    TOOLTIP_HELP => ("帮助与关于", "說明與關於", "Help & About", "Pomoc i info"),
+    TOOLTIP_SETTINGS => ("设置", "設定", "Settings", "Ustawienia"),
+    TOOLTIP_BACK => ("返回", "返回", "Back", "Wstecz"),
 
     // Settings View
     SETTINGS_TITLE => ("设置", "設定", "Settings", "Ustawienia"),
@@ -301,6 +349,12 @@ define_messages! {
         "Permanent Blacklist (takes precedence)",
         "Stała czarna lista (ma pierwszeństwo)"
     ),
+    SETTINGS_PERMANENT_BT_BLOCKLIST => (
+        "永久屏蔽蓝牙设备",
+        "永久封鎖藍牙裝置",
+        "Blocked Bluetooth Devices",
+        "Zablokowane urządzenia Bluetooth"
+    ),
     SETTINGS_CLEAR => ("清空", "清空", "Clear", "Wyczyść"),
     SETTINGS_START_AT_LOGIN => (
         "开机自动启动",
@@ -320,11 +374,23 @@ define_messages! {
     SETTINGS_LANGUAGE => ("界面语言", "介面語言", "Language", "Język"),
     SETTINGS_THEME => ("界面外观", "介面外觀", "Theme", "Wygląd"),
     SETTINGS_MORE_TITLE => ("更多设置", "更多設定", "More Settings", "Więcej ustawień"),
-    SETTINGS_MORE_SUMMARY => (
-        "密钥轮换 · USB · TLS · UDP/TCP · 维护",
-        "金鑰輪換 · USB · TLS · UDP/TCP · 維護",
-        "Key rotation · USB · TLS · UDP/TCP · System",
-        "Rotacja klucza · USB · TLS · UDP/TCP · System"
+    SETTINGS_SECTION_SECURITY => (
+        "安全与传输",
+        "安全與傳輸",
+        "Security & Transport",
+        "Bezpieczeństwo i transport"
+    ),
+    SETTINGS_SECTION_CLIPBOARD_USB => (
+        "剪贴板与 USB",
+        "剪貼簿與 USB",
+        "Clipboard & USB",
+        "Schowek i USB"
+    ),
+    SETTINGS_SECTION_NETWORK_MAINT => (
+        "网络与维护",
+        "網路與維護",
+        "Network & Maintenance",
+        "Sieć i konserwacja"
     ),
     SETTINGS_NO_USB => (
         "当前未检测到 USB 设备",
@@ -428,11 +494,20 @@ define_messages! {
         "Uwaga: Tryb dostępu to „Tylko lokalne”. Zmień na „Biała lista” przed parowaniem w LAN."
     ),
     MODAL_HELP_TITLE => (
-        "SilentInput 电脑端 · 使用指引",
-        "SilentInput 電腦端 · 使用指引",
-        "SilentInput · User Guide",
-        "SilentInput · Przewodnik"
+        "帮助与关于",
+        "說明與關於",
+        "Help & About",
+        "Pomoc i informacje"
     ),
+    HELP_ABOUT_VERSION => (
+        "SilentInput 桌面端 v{0}",
+        "SilentInput 桌面端 v{0}",
+        "SilentInput Desktop v{0}",
+        "SilentInput Desktop v{0}"
+    ),
+    HELP_REPO_LABEL => ("GitHub 仓库", "GitHub 儲存庫", "GitHub", "GitHub"),
+    HELP_RELEASES_LABEL => ("版本发布", "版本發布", "Releases", "Wydania"),
+    HELP_ISSUES_LABEL => ("问题反馈", "問題回報", "Feedback", "Zgłoś błąd"),
     MODAL_HELP_1_TITLE => (
         "🔌 1. USB 有线连接（默认免密）",
         "🔌 1. USB 有線連線（預設免密）",
@@ -517,12 +592,24 @@ define_messages! {
         "Disconnects this session and stops mobile auto-reconnect. Tap Connect on your phone if done by mistake.",
         "Rozłącza bieżącą sesję i zatrzymuje automatyczne łączenie. W razie pomyłki kliknij Połącz w telefonie."
     ),
+    MODAL_KICK_DESC_BT => (
+        "• 仅断开：关闭当前蓝牙会话，手机侧手动重连可恢复。\n• 断开并临时屏蔽：拦截该蓝牙设备重新连入，可在主页一键「解除」或转为永久屏蔽。",
+        "• 僅中斷：關閉目前藍牙工作階段，手機端手動重連可恢復。\n• 中斷並暫時封鎖：攔截該藍牙裝置重新連入，可在首頁一鍵「解除」或轉為永久封鎖。",
+        "• Disconnect Only: closes the Bluetooth session; tap Connect on your phone to restore.\n• Block Bluetooth Device: rejects reconnects from this MAC until unblocked on Home.",
+        "• Tylko rozłącz: zamyka sesję Bluetooth; kliknij Połącz w telefonie, aby wrócić.\n• Zablokuj Bluetooth: odrzuca ponowne połączenia z tego MAC do czasu odblokowania."
+    ),
     MODAL_KICK_ONLY => ("仅断开", "僅中斷", "Disconnect Only", "Tylko rozłącz"),
     MODAL_KICK_BLOCK_IP => (
         "断开并临时屏蔽此 IP（可解除）",
         "中斷並暫時封鎖此 IP（可解除）",
         "Disconnect & Block IP (Reversible)",
         "Rozłącz i tymczasowo zablokuj IP"
+    ),
+    MODAL_KICK_BLOCK_BT => (
+        "断开并临时屏蔽此蓝牙设备（可解除）",
+        "中斷並暫時封鎖此藍牙裝置（可解除）",
+        "Disconnect & Block Bluetooth Device",
+        "Rozłącz i tymczasowo zablokuj Bluetooth"
     ),
     MODAL_KICK_ROTATE => (
         "断开并更换配对密钥",

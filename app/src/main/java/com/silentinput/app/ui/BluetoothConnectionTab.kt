@@ -2,6 +2,7 @@ package com.silentinput.app.ui
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -11,17 +12,18 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,7 +34,6 @@ import androidx.compose.ui.unit.sp
 import com.silentinput.app.bluetooth.BluetoothCompanionClient
 import com.silentinput.app.ui.theme.SilentMotion
 import com.silentinput.app.ui.theme.pressScale
-import kotlinx.coroutines.launch
 
 @SuppressLint("MissingPermission")
 @Composable
@@ -55,8 +56,6 @@ internal fun BluetoothConnectionTab(
     onDisconnect: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val deviceListScrollState = rememberScrollState()
-    val coroutineScope = rememberCoroutineScope()
     var refreshSpinCount by remember { mutableIntStateOf(0) }
     val refreshRotation by animateFloatAsState(
         targetValue = refreshSpinCount * 360f,
@@ -78,7 +77,7 @@ internal fun BluetoothConnectionTab(
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // System Bluetooth toggle & refresh inside the Bluetooth tab
+        // System Bluetooth toggle inside the Bluetooth tab
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -102,22 +101,6 @@ internal fun BluetoothConnectionTab(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }
-                )
-            }
-            IconButton(
-                onClick = {
-                    refreshSpinCount++
-                    onRefreshBluetoothState()
-                },
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = strings.btRefreshContentDesc,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .graphicsLayer { rotationZ = refreshRotation },
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Switch(
@@ -166,7 +149,11 @@ internal fun BluetoothConnectionTab(
                     Button(
                         onClick = onDisconnect,
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f))
                     ) {
                         Text(strings.btDisconnectBtn)
                     }
@@ -197,12 +184,33 @@ internal fun BluetoothConnectionTab(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f).padding(end = 8.dp)
                     )
-                    if (bondedDevices.isNotEmpty()) {
-                        Text(
-                            text = strings.btFavoriteTip,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (bondedDevices.isNotEmpty()) {
+                            Text(
+                                text = strings.btFavoriteTip,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                refreshSpinCount++
+                                onRefreshBluetoothState()
+                            },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = strings.btRefreshContentDesc,
+                                modifier = Modifier
+                                    .size(17.dp)
+                                    .graphicsLayer { rotationZ = refreshRotation },
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -220,15 +228,36 @@ internal fun BluetoothConnectionTab(
                             modifier = Modifier.padding(12.dp)
                         )
                     } else {
+                        var showAllDevices by rememberSaveable { mutableStateOf(false) }
+                        val priorityDevices = remember(sortedDevices, favoriteBtAddresses, lastBtAddress) {
+                            sortedDevices.filter { dev ->
+                                favoriteBtAddresses.contains(dev.address) ||
+                                    dev.address == lastBtAddress ||
+                                    BluetoothCompanionClient.isComputerDevice(dev)
+                            }
+                        }
+                        val primaryDevices = remember(sortedDevices, priorityDevices) {
+                            if (priorityDevices.isNotEmpty()) priorityDevices else sortedDevices.take(3)
+                        }
+                        val primaryAddresses = remember(primaryDevices) {
+                            primaryDevices.map { it.address }.toSet()
+                        }
+                        val secondaryDevices = remember(sortedDevices, primaryAddresses) {
+                            sortedDevices.filterNot { it.address in primaryAddresses }
+                        }
+                        val moreArrowRotation by animateFloatAsState(
+                            targetValue = if (showAllDevices) 180f else 0f,
+                            animationSpec = tween(SilentMotion.DURATION_STATE_MS, easing = FastOutSlowInEasing),
+                            label = "btMoreDevicesArrow"
+                        )
+
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 184.dp)
-                                .verticalScroll(deviceListScrollState)
                                 .padding(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            sortedDevices.forEach { dev ->
+                            primaryDevices.forEach { dev ->
                                 key(dev.address) {
                                     val isFavorite = favoriteBtAddresses.contains(dev.address)
                                     BluetoothDeviceRow(
@@ -236,19 +265,65 @@ internal fun BluetoothConnectionTab(
                                         isFavorite = isFavorite,
                                         isLastUsed = dev.address == lastBtAddress,
                                         isConnecting = isBtConnecting,
-                                        onToggleFavorite = {
-                                            val willPin = !isFavorite
-                                            onToggleFavoriteDevice(dev.address)
-                                            if (willPin) {
-                                                coroutineScope.launch {
-                                                    deviceListScrollState.animateScrollTo(
-                                                        value = 0,
-                                                        animationSpec = tween(220, easing = FastOutSlowInEasing)
-                                                    )
-                                                }
-                                            }
-                                        },
+                                        onToggleFavorite = { onToggleFavoriteDevice(dev.address) },
                                         onConnect = { onConnectDevice(dev) }
+                                    )
+                                }
+                            }
+
+                            if (secondaryDevices.isNotEmpty()) {
+                                AnimatedVisibility(
+                                    visible = showAllDevices,
+                                    enter = SilentMotion.expandSectionTransition(),
+                                    exit = SilentMotion.collapseSectionTransition()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        secondaryDevices.forEach { dev ->
+                                            key(dev.address) {
+                                                val isFavorite = favoriteBtAddresses.contains(dev.address)
+                                                BluetoothDeviceRow(
+                                                    device = dev,
+                                                    isFavorite = isFavorite,
+                                                    isLastUsed = dev.address == lastBtAddress,
+                                                    isConnecting = isBtConnecting,
+                                                    onToggleFavorite = { onToggleFavoriteDevice(dev.address) },
+                                                    onConnect = { onConnectDevice(dev) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { showAllDevices = !showAllDevices }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (showAllDevices) {
+                                            strings.btHideMoreDevices
+                                        } else {
+                                            strings.btShowMoreDevices(secondaryDevices.size)
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .graphicsLayer { rotationZ = moreArrowRotation }
                                     )
                                 }
                             }

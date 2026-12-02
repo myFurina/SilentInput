@@ -14,6 +14,12 @@ data class StatusDisplay(
     val tone: StatusTone
 )
 
+data class CompactStatusPill(
+    val text: String,
+    val tone: StatusTone,
+    val showTlsLock: Boolean = false
+)
+
 /**
  * Pure formatting helpers for top-bar and settings-dialog connection status indicators.
  */
@@ -131,6 +137,78 @@ object ConnectionStatusFormatter {
                     else -> StatusTone.ERROR
                 }
                 StatusDisplay(text, tone)
+            }
+        }
+    }
+
+    fun formatCompactPillStatus(
+        mode: String,
+        isBtConnected: Boolean,
+        isBtConnecting: Boolean,
+        btLatencyMs: Long?,
+        isNetConnected: Boolean,
+        isNetAuthenticated: Boolean,
+        isNetReconnecting: Boolean,
+        isNetEncrypted: Boolean,
+        netConnectionError: String?,
+        netLatencyMs: Long?,
+        activeServerIp: String,
+        isNetConnecting: Boolean = false,
+        language: ResolvedLanguage = ResolvedLanguage.ZH,
+        strings: AppStrings = AppStrings.forResolved(language)
+    ): CompactStatusPill {
+        fun latencyLabel(latencyMs: Long?): String? = latencyMs?.let {
+            if (it <= 1L) "<1ms" else "${it}ms"
+        }
+
+        if (mode == "bluetooth") {
+            val prefix = strings.statusBtPrefix
+            return when {
+                isBtConnected -> {
+                    val lat = latencyLabel(btLatencyMs)
+                    val tone = if ((btLatencyMs ?: 0L) >= HIGH_LATENCY_THRESHOLD_MS) {
+                        StatusTone.HIGH_LATENCY
+                    } else {
+                        StatusTone.NORMAL
+                    }
+                    CompactStatusPill(
+                        text = if (lat != null) "$prefix · $lat" else prefix,
+                        tone = tone
+                    )
+                }
+                isBtConnecting -> CompactStatusPill("$prefix · ${strings.btRowConnecting}", StatusTone.PENDING)
+                else -> CompactStatusPill("$prefix · ${strings.btStatusDisconnected}", StatusTone.ERROR)
+            }
+        }
+
+        val isLan = mode == "lan"
+        val prefix = if (isLan) strings.statusLanPrefix else strings.statusUsbPrefix
+        val isNetReady = isNetConnected && isNetAuthenticated
+        val endpointOk = isLan || (
+            NetworkClient.parseServerEndpoint(activeServerIp)
+                ?.let { NetworkClient.isLoopbackHost(it.host) } == true
+            )
+
+        return when {
+            isNetReady && endpointOk -> {
+                val lat = latencyLabel(netLatencyMs)
+                val tone = if ((netLatencyMs ?: 0L) >= HIGH_LATENCY_THRESHOLD_MS) {
+                    StatusTone.HIGH_LATENCY
+                } else {
+                    StatusTone.NORMAL
+                }
+                CompactStatusPill(
+                    text = if (lat != null) "$prefix · $lat" else prefix,
+                    tone = tone,
+                    showTlsLock = isNetEncrypted
+                )
+            }
+            ((isNetConnected && endpointOk) || (isNetConnecting && endpointOk)) ||
+                (isNetReconnecting && netConnectionError == null) -> {
+                CompactStatusPill("$prefix · ${strings.btRowConnecting}", StatusTone.PENDING)
+            }
+            else -> {
+                CompactStatusPill("$prefix · ${strings.btStatusDisconnected}", StatusTone.ERROR)
             }
         }
     }

@@ -1,5 +1,5 @@
 use iced::overlay::menu;
-use iced::widget::{button, container, pick_list, text_input, toggler};
+use iced::widget::{button, container, pick_list, scrollable, text_input, toggler};
 use iced::{Background, Border, Color, Theme};
 
 use super::palettes::{mix, palette_from_theme};
@@ -70,7 +70,7 @@ pub fn card_style(theme: &Theme) -> container::Style {
         border: Border {
             color: p.border,
             width: 1.0,
-            radius: 20.0.into(),
+            radius: 14.0.into(),
         },
         // Keep Shadow disabled: iced_tiny_skia draws quad shadows without clip_mask,
         // causing unclipped shadow alpha to accumulate across partial damage frames.
@@ -86,7 +86,7 @@ pub fn hero_card_style(theme: &Theme) -> container::Style {
         border: Border {
             color: p.border,
             width: 1.0,
-            radius: 24.0.into(),
+            radius: 16.0.into(),
         },
         ..Default::default()
     }
@@ -103,7 +103,7 @@ pub fn qr_paper_style(theme: &Theme) -> container::Style {
                 p.border
             },
             width: if p.is_dark { 0.0 } else { 1.0 },
-            radius: 18.0.into(),
+            radius: 14.0.into(),
         },
         ..Default::default()
     }
@@ -131,7 +131,7 @@ pub fn subtle_box_style(theme: &Theme) -> container::Style {
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
-            radius: 14.0.into(),
+            radius: 10.0.into(),
         },
         ..Default::default()
     }
@@ -344,7 +344,7 @@ pub fn input_style(theme: &Theme, status: text_input::Status) -> text_input::Sty
         border: Border {
             color: border_color,
             width: border_width,
-            radius: 12.0.into(),
+            radius: 10.0.into(),
         },
         icon: p.text_muted,
         placeholder: p.text_muted,
@@ -413,7 +413,7 @@ pub fn pick_list_style(theme: &Theme, status: pick_list::Status) -> pick_list::S
         border: Border {
             color: p.border,
             width: 1.0,
-            radius: 12.0.into(),
+            radius: 10.0.into(),
         },
     }
 }
@@ -425,11 +425,136 @@ pub fn pick_list_menu_style(theme: &Theme) -> menu::Style {
         border: Border {
             color: p.border,
             width: 1.0,
-            radius: 12.0.into(),
+            radius: 10.0.into(),
         },
         text_color: p.text_primary,
         selected_text_color: p.on_accent,
         selected_background: Background::Color(p.accent),
         shadow: Default::default(),
     }
+}
+
+pub fn divider_style(theme: &Theme) -> container::Style {
+    let p = palette_from_theme(theme);
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba(
+            p.border.r, p.border.g, p.border.b, 0.55,
+        ))),
+        ..Default::default()
+    }
+}
+
+pub fn segmented_track_style(theme: &Theme) -> container::Style {
+    let p = palette_from_theme(theme);
+    container::Style {
+        background: Some(Background::Color(p.subtle)),
+        border: Border {
+            color: p.border,
+            width: 1.0,
+            radius: 999.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn segmented_item_style(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme: &Theme, status: button::Status| {
+        let p = palette_from_theme(theme);
+        let bg = if selected {
+            Some(Background::Color(p.card))
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            Some(Background::Color(p.hover()))
+        } else {
+            None
+        };
+        button::Style {
+            background: bg,
+            text_color: if selected { p.accent } else { p.text_muted },
+            border: Border {
+                color: if selected { p.border } else { Color::TRANSPARENT },
+                width: if selected { 1.0 } else { 0.0 },
+                radius: 999.0.into(),
+            },
+            ..Default::default()
+        }
+    }
+}
+
+pub fn tooltip_style(theme: &Theme) -> container::Style {
+    let p = palette_from_theme(theme);
+    container::Style {
+        background: Some(Background::Color(p.card)),
+        text_color: Some(p.text_primary),
+        border: Border {
+            color: p.border,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn link_button_style(theme: &Theme, status: button::Status) -> button::Style {
+    let p = palette_from_theme(theme);
+    let bg = match status {
+        button::Status::Hovered | button::Status::Pressed => Some(Background::Color(p.subtle)),
+        _ => None,
+    };
+    button::Style {
+        background: bg,
+        text_color: p.accent,
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn slim_scrollable_style(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let p = palette_from_theme(theme);
+    let mut base = scrollable::default(theme, status);
+    let scroller_alpha = match status {
+        scrollable::Status::Hovered {
+            is_vertical_scrollbar_hovered: true,
+            ..
+        }
+        | scrollable::Status::Dragged {
+            is_vertical_scrollbar_dragged: true,
+            ..
+        } => 0.45,
+        _ => 0.22,
+    };
+    let scroller_color = Color::from_rgba(
+        p.text_muted.r,
+        p.text_muted.g,
+        p.text_muted.b,
+        scroller_alpha,
+    );
+    base.vertical_rail.background = None;
+    base.vertical_rail.border = Border {
+        color: Color::TRANSPARENT,
+        width: 0.0,
+        radius: 999.0.into(),
+    };
+    base.vertical_rail.scroller.background = Background::Color(scroller_color);
+    base.vertical_rail.scroller.border = Border {
+        color: Color::TRANSPARENT,
+        width: 0.0,
+        radius: 999.0.into(),
+    };
+    base.horizontal_rail.background = None;
+    base.horizontal_rail.border = Border {
+        color: Color::TRANSPARENT,
+        width: 0.0,
+        radius: 999.0.into(),
+    };
+    base.horizontal_rail.scroller.background = Background::Color(scroller_color);
+    base.horizontal_rail.scroller.border = Border {
+        color: Color::TRANSPARENT,
+        width: 0.0,
+        radius: 999.0.into(),
+    };
+    base
 }

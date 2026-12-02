@@ -57,6 +57,7 @@ pub trait InputController: Send + Sync {
     fn release_connection_touchpad(&self, _conn_id: u64) {}
     fn is_graphical_session(&self) -> bool;
     fn emit_key_combination<'a>(&'a self, combo: &'a str) -> BoxFuture<'a, ()>;
+    fn set_key_hold<'a>(&'a self, combo: &'a str, pressed: bool, conn_id: u64) -> BoxFuture<'a, ()>;
     fn type_text<'a>(&'a self, text: &'a str) -> BoxFuture<'a, bool>;
     fn copy_clipboard<'a>(&'a self, text: &'a str) -> BoxFuture<'a, bool>;
     fn read_clipboard<'a>(&'a self) -> BoxFuture<'a, Option<String>> {
@@ -609,6 +610,35 @@ impl InputController for SystemInputController {
             eprintln!(
                 "[SilentInput] Warning: could not emit key '{combo}' (uinput unavailable and fallback tools failed)."
             );
+        })
+    }
+
+    fn set_key_hold<'a>(&'a self, combo: &'a str, pressed: bool, conn_id: u64) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if !self.ensure_ready(false) {
+                return;
+            }
+            let Some(codes) = resolve_key_combination(combo) else {
+                eprintln!("[SilentInput] Warning: ignoring unknown held key '{combo}'.");
+                return;
+            };
+            let events: Vec<InputEvent> = if pressed {
+                codes
+                    .iter()
+                    .map(|k| InputEvent::new(EventType::KEY, k.code(), 1))
+                    .collect()
+            } else {
+                codes
+                    .iter()
+                    .rev()
+                    .map(|k| InputEvent::new(EventType::KEY, k.code(), 0))
+                    .collect()
+            };
+            if self.emit_uinput_events(&events) || !pressed {
+                for k in codes {
+                    self.track_mouse_button(k.code(), pressed, conn_id);
+                }
+            }
         })
     }
 

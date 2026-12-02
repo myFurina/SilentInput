@@ -1004,6 +1004,20 @@ async fn control_server_lists_and_kicks_active_ws_and_bt_connections() {
     assert!(registry.unblock_ip("192.168.1.88"));
     assert!(!registry.is_ip_blocked("192.168.1.88"));
     assert!(registry.blocked_ips().is_empty());
+
+    // Temporary Bluetooth block checks: invalid rejected; valid MAC disconnects active BT without touching LAN/USB
+    assert!(registry.block_bt_device("not-a-mac").is_err());
+    let (_lan_guard, _lan_rx) = registry.register(51, "lan_udp", "192.168.1.10", true);
+    let (_bt_guard, bt_rx) = registry.register(52, "bluetooth", "AA:BB:CC:DD:EE:01", true);
+    assert_eq!(registry.block_bt_device("aa-bb-cc-dd-ee-01"), Ok(1));
+    assert!(*bt_rx.borrow());
+    assert!(registry.is_bt_blocked("AA:BB:CC:DD:EE:01"));
+    assert_eq!(registry.blocked_bt_devices(), vec!["AA:BB:CC:DD:EE:01"]);
+    assert!(registry.unblock_bt_device("aa:bb:cc:dd:ee:01"));
+    assert!(!registry.is_bt_blocked("AA:BB:CC:DD:EE:01"));
+    assert_eq!(registry.block_bt_device("11:22:33:44:55:66"), Ok(0));
+    assert_eq!(registry.unblock_all_bt_devices(), 1);
+    assert!(registry.blocked_bt_devices().is_empty());
 }
 
 #[tokio::test]
@@ -1126,5 +1140,67 @@ async fn consecutive_pastes_are_strict_fifo_and_coalesce_backup_restore_and_hand
         &["img-1".to_string(), "img-2".to_string()]
     );
     assert_eq!(input.restored_backups.lock().unwrap().as_slice(), &[png_blob]);
+}
+
+#[tokio::test]
+async fn key_hold_down_up_and_disconnect_auto_release() {
+    let input = MockInput::new();
+    let cfg = SilentInputConfig::default();
+    let limiter = AuthRateLimiter::new();
+    let paste_coord = PasteCoordinator::new();
+
+    process_message(
+        r#"{"type":"key","key":"ctrl","action":"down"}"#,
+        SessionContext {
+            authenticated: true,
+            config: &cfg,
+            peer_ip: "127.0.0.1",
+            conn_id: 77,
+            auth_limiter: &limiter,
+            input: Arc::clone(&input) as Arc<dyn InputController>,
+            paste_coordinator: Arc::clone(&paste_coord),
+            udp_registry: None,
+            udp_session_id: None,
+            touchpad_pacer: None,
+        },
+    )
+    .await;
+
+    assert!(input.combos.lock().unwrap().is_empty());
+    assert_eq!(
+        input.held_key_ops.lock().unwrap().as_slice(),
+        &[("ctrl".to_string(), true, 77)]
+    );
+    assert!(!input.held.lock().unwrap().is_empty());
+
+    // Simulate abrupt disconnect cleanup via release_connection_buttons
+    input.release_connection_buttons(77);
+    assert!(input.held.lock().unwrap().is_empty());
+    assert!(!input.uinput_events.lock().unwrap().is_empty());
+
+    // Explicit "up" also dispatches set_key_hold(..., false, ...) cleanly
+    process_message(
+        r#"{"type":"key","key":"ctrl","action":"up"}"#,
+        SessionContext {
+            authenticated: true,
+            config: &cfg,
+            peer_ip: "127.0.0.1",
+            conn_id: 77,
+            auth_limiter: &limiter,
+            input: Arc::clone(&input) as Arc<dyn InputController>,
+            paste_coordinator: Arc::clone(&paste_coord),
+            udp_registry: None,
+            udp_session_id: None,
+            touchpad_pacer: None,
+        },
+    )
+    .await;
+    assert_eq!(
+        input.held_key_ops.lock().unwrap().as_slice(),
+        &[
+            ("ctrl".to_string(), true, 77),
+            ("ctrl".to_string(), false, 77),
+        ]
+    );
 }
 

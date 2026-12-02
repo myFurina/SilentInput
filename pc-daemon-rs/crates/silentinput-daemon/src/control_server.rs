@@ -4,7 +4,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use silentinput_core::acl::{is_localhost_ip, normalize_ip_str};
+use silentinput_core::acl::{
+    is_localhost_ip, is_valid_bluetooth_mac, normalize_bluetooth_mac, normalize_ip_str,
+};
 use silentinput_core::config::unix_timestamp_secs;
 use silentinput_core::control::{ActiveClientInfo, DaemonControlRequest, DaemonControlResponse};
 use silentinput_core::paths::SilentInputPaths;
@@ -26,6 +28,7 @@ struct TrackedConnection {
 pub struct ConnectionRegistry {
     inner: Mutex<HashMap<u64, TrackedConnection>>,
     blocked_ips: Mutex<HashSet<String>>,
+    blocked_bt_devices: Mutex<HashSet<String>>,
     touchpad_telemetry: Arc<TouchpadTelemetry>,
 }
 
@@ -197,6 +200,70 @@ impl ConnectionRegistry {
         list.sort();
         list
     }
+
+    pub fn is_bt_blocked(&self, mac: &str) -> bool {
+        let normalized = normalize_bluetooth_mac(mac);
+        if normalized.is_empty() {
+            return false;
+        }
+        self.blocked_bt_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&normalized)
+    }
+
+    pub fn block_bt_device(&self, mac: &str) -> Result<usize, &'static str> {
+        let normalized = normalize_bluetooth_mac(mac);
+        if !is_valid_bluetooth_mac(&normalized) {
+            return Err("Invalid Bluetooth MAC address");
+        }
+        self.blocked_bt_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(normalized.clone());
+
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut disconnected = 0;
+        for entry in guard.values() {
+            if entry.transport == "bluetooth"
+                && normalize_bluetooth_mac(&entry.peer) == normalized
+            {
+                let _ = entry.disconnect_tx.send(true);
+                disconnected += 1;
+            }
+        }
+        Ok(disconnected)
+    }
+
+    pub fn unblock_bt_device(&self, mac: &str) -> bool {
+        let normalized = normalize_bluetooth_mac(mac);
+        self.blocked_bt_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&normalized)
+    }
+
+    pub fn unblock_all_bt_devices(&self) -> usize {
+        let mut guard = self
+            .blocked_bt_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let count = guard.len();
+        guard.clear();
+        count
+    }
+
+    pub fn blocked_bt_devices(&self) -> Vec<String> {
+        let mut list: Vec<String> = self
+            .blocked_bt_devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect();
+        list.sort();
+        list
+    }
 }
 
 pub fn format_bluetooth_peer(peer_name: &str) -> String {
@@ -234,6 +301,7 @@ pub async fn handle_control_connection(
             ok: true,
             clients: registry.list(),
             blocked_ips: registry.blocked_ips(),
+            blocked_bt_devices: registry.blocked_bt_devices(),
             disconnected: 0,
             error: None,
             touchpad_stats: None,
@@ -242,6 +310,7 @@ pub async fn handle_control_connection(
             ok: true,
             clients: Vec::new(),
             blocked_ips: Vec::new(),
+            blocked_bt_devices: Vec::new(),
             disconnected: registry.disconnect(id),
             error: None,
             touchpad_stats: None,
@@ -250,6 +319,7 @@ pub async fn handle_control_connection(
             ok: true,
             clients: Vec::new(),
             blocked_ips: Vec::new(),
+            blocked_bt_devices: Vec::new(),
             disconnected: registry.disconnect_all(),
             error: None,
             touchpad_stats: None,
@@ -259,6 +329,7 @@ pub async fn handle_control_connection(
                 ok: true,
                 clients: Vec::new(),
                 blocked_ips: Vec::new(),
+                blocked_bt_devices: Vec::new(),
                 disconnected,
                 error: None,
                 touchpad_stats: None,
@@ -267,6 +338,7 @@ pub async fn handle_control_connection(
                 ok: false,
                 clients: Vec::new(),
                 blocked_ips: Vec::new(),
+                blocked_bt_devices: Vec::new(),
                 disconnected: 0,
                 error: Some(err.to_string()),
                 touchpad_stats: None,
@@ -276,6 +348,7 @@ pub async fn handle_control_connection(
             ok: true,
             clients: Vec::new(),
             blocked_ips: Vec::new(),
+            blocked_bt_devices: Vec::new(),
             disconnected: usize::from(registry.unblock_ip(&ip)),
             error: None,
             touchpad_stats: None,
@@ -284,7 +357,46 @@ pub async fn handle_control_connection(
             ok: true,
             clients: Vec::new(),
             blocked_ips: Vec::new(),
+            blocked_bt_devices: Vec::new(),
             disconnected: registry.unblock_all_ips(),
+            error: None,
+            touchpad_stats: None,
+        },
+        Ok(DaemonControlRequest::BlockBt { mac }) => match registry.block_bt_device(&mac) {
+            Ok(disconnected) => DaemonControlResponse {
+                ok: true,
+                clients: Vec::new(),
+                blocked_ips: Vec::new(),
+                blocked_bt_devices: Vec::new(),
+                disconnected,
+                error: None,
+                touchpad_stats: None,
+            },
+            Err(err) => DaemonControlResponse {
+                ok: false,
+                clients: Vec::new(),
+                blocked_ips: Vec::new(),
+                blocked_bt_devices: Vec::new(),
+                disconnected: 0,
+                error: Some(err.to_string()),
+                touchpad_stats: None,
+            },
+        },
+        Ok(DaemonControlRequest::UnblockBt { mac }) => DaemonControlResponse {
+            ok: true,
+            clients: Vec::new(),
+            blocked_ips: Vec::new(),
+            blocked_bt_devices: Vec::new(),
+            disconnected: usize::from(registry.unblock_bt_device(&mac)),
+            error: None,
+            touchpad_stats: None,
+        },
+        Ok(DaemonControlRequest::UnblockAllBt) => DaemonControlResponse {
+            ok: true,
+            clients: Vec::new(),
+            blocked_ips: Vec::new(),
+            blocked_bt_devices: Vec::new(),
+            disconnected: registry.unblock_all_bt_devices(),
             error: None,
             touchpad_stats: None,
         },
@@ -292,6 +404,7 @@ pub async fn handle_control_connection(
             ok: true,
             clients: Vec::new(),
             blocked_ips: Vec::new(),
+            blocked_bt_devices: Vec::new(),
             disconnected: 0,
             error: None,
             touchpad_stats: Some(registry.touchpad_telemetry.snapshot(reset)),
@@ -302,6 +415,7 @@ pub async fn handle_control_connection(
                     ok: true,
                     clients: Vec::new(),
                     blocked_ips: Vec::new(),
+                    blocked_bt_devices: Vec::new(),
                     disconnected: 0,
                     error: None,
                     touchpad_stats: Some(snap),
@@ -310,6 +424,7 @@ pub async fn handle_control_connection(
                     ok: false,
                     clients: Vec::new(),
                     blocked_ips: Vec::new(),
+                    blocked_bt_devices: Vec::new(),
                     disconnected: 0,
                     error: Some(err),
                     touchpad_stats: None,
@@ -319,6 +434,7 @@ pub async fn handle_control_connection(
                 ok: true,
                 clients: Vec::new(),
                 blocked_ips: Vec::new(),
+                blocked_bt_devices: Vec::new(),
                 disconnected: 0,
                 error: None,
                 touchpad_stats: Some(registry.touchpad_telemetry.stop_recording()),
@@ -328,6 +444,7 @@ pub async fn handle_control_connection(
             ok: false,
             clients: Vec::new(),
             blocked_ips: Vec::new(),
+            blocked_bt_devices: Vec::new(),
             disconnected: 0,
             error: Some(format!("Invalid control request: {err}")),
             touchpad_stats: None,

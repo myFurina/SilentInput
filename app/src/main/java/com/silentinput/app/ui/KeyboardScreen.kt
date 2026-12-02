@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -18,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,13 +34,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -119,19 +124,20 @@ fun KeyboardScreen(
                 } else {
                     strings.kbImeSwitchCustom(ImeSwitchShortcut.formatLabel(imeSwitchKey))
                 }
-                QuickActionButton(imeLabel, Modifier.weight(1f)) {
+                QuickActionButton(imeLabel, Modifier.weight(1f), tone = QuickKeyTone.UTILITY) {
                     sendDirectShortcut(imeSwitchKey)
                 }
             }
-            QuickActionButton(strings.kbSpace, Modifier.weight(1f)) {
+            QuickActionButton(strings.kbSpace, Modifier.weight(1f), tone = QuickKeyTone.CORE) {
                 sendKey("space")
             }
-            QuickActionButton(strings.kbEnter, Modifier.weight(1f)) {
+            QuickActionButton(strings.kbEnter, Modifier.weight(1f), tone = QuickKeyTone.CORE) {
                 sendKey("enter")
             }
             QuickActionButton(
                 text = strings.kbBackspace,
                 modifier = Modifier.weight(1f),
+                tone = QuickKeyTone.CORE,
                 isRepeatable = true,
                 cancelOnDrag = showFullKeyboard,
                 onRelease = { clearModifiers() }
@@ -164,25 +170,26 @@ fun KeyboardScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            QuickActionButton("Esc", Modifier.weight(1f)) {
+            QuickActionButton("Esc", Modifier.weight(1f), tone = QuickKeyTone.UTILITY) {
                 sendKey("esc")
             }
-            QuickActionButton("Tab", Modifier.weight(1f)) {
+            QuickActionButton("Tab", Modifier.weight(1f), tone = QuickKeyTone.UTILITY) {
                 sendKey("tab")
             }
             QuickActionButton(
                 text = "Delete",
                 modifier = Modifier.weight(1f),
+                tone = QuickKeyTone.CORE,
                 isRepeatable = true,
                 cancelOnDrag = showFullKeyboard,
                 onRelease = { clearModifiers() }
             ) {
                 sendKey("delete", clearModifiersAfter = false)
             }
-            QuickActionButton("Win", Modifier.weight(1f)) {
+            QuickActionButton("Win", Modifier.weight(1f), tone = QuickKeyTone.UTILITY) {
                 sendKey("super")
             }
-            QuickActionButton(strings.kbScreenshot, Modifier.weight(1f)) {
+            QuickActionButton(strings.kbScreenshot, Modifier.weight(1f), tone = QuickKeyTone.UTILITY) {
                 sendKey("prtsc")
             }
         }
@@ -373,8 +380,8 @@ fun KeyboardScreen(
                 cancelOnDrag = showFullKeyboard,
                 onRelease = { clearModifiers() }
             ) { sendKey("up", clearModifiersAfter = false) }
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 RepeatableArrowButton(
                     label = "◀",
                     cancelOnDrag = showFullKeyboard,
@@ -550,6 +557,50 @@ private fun MiniKeyRow(
     }
 }
 
+enum class QuickKeyTone {
+    DEFAULT,
+    CORE,
+    UTILITY
+}
+
+@Composable
+private fun KeycapShell(
+    interactionSource: MutableInteractionSource,
+    faceColor: Color,
+    borderColor: Color,
+    cornerRadius: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    lipDp: androidx.compose.ui.unit.Dp = 2.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val bottomLip by animateDpAsState(
+        targetValue = if (isPressed) 0.dp else lipDp,
+        animationSpec = tween(durationMillis = 70),
+        label = "keycapLip"
+    )
+    val shape = RoundedCornerShape(cornerRadius)
+    val lipColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+
+    Box(
+        modifier = modifier
+            .pressScale(interactionSource, pressedScale = 0.96f)
+            .clip(shape)
+            .background(lipColor, shape)
+            .border(0.75.dp, borderColor, shape)
+            .padding(bottom = bottomLip)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .background(faceColor, shape),
+            contentAlignment = Alignment.Center,
+            content = content
+        )
+    }
+}
+
 @Composable
 private fun MiniKeyboardKey(
     label: String,
@@ -557,21 +608,20 @@ private fun MiniKeyboardKey(
     fontSize: androidx.compose.ui.unit.TextUnit = 13.sp,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(6.dp)
     val interactionSource = remember { MutableInteractionSource() }
-    Box(
+    KeycapShell(
+        interactionSource = interactionSource,
+        faceColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+        borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.34f),
+        cornerRadius = 7.dp,
+        lipDp = 1.5.dp,
         modifier = modifier
-            .height(36.dp)
-            .pressScale(interactionSource, pressedScale = 0.93f)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant, shape)
-            .border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), shape)
+            .height(37.dp)
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
+            )
     ) {
         Text(
             text = label,
@@ -579,7 +629,8 @@ private fun MiniKeyboardKey(
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
-            softWrap = false
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp)
         )
     }
 }
@@ -591,14 +642,16 @@ private fun RepeatableArrowButton(
     onRelease: (() -> Unit)? = null,
     onTrigger: () -> Unit
 ) {
-    val shape = RoundedCornerShape(8.dp)
     val interactionSource = remember { MutableInteractionSource() }
-    Surface(
+    KeycapShell(
+        interactionSource = interactionSource,
+        faceColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+        borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.38f),
+        cornerRadius = 10.dp,
+        lipDp = 2.dp,
         modifier = Modifier
-            .width(90.dp)
-            .height(46.dp)
-            .pressScale(interactionSource, pressedScale = 0.94f)
-            .clip(shape)
+            .width(96.dp)
+            .height(54.dp)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 onClick { onTrigger(); onRelease?.invoke(); true }
@@ -609,14 +662,14 @@ private fun RepeatableArrowButton(
                 cancelOnDrag = cancelOnDrag,
                 onRelease = onRelease,
                 onRepeat = onTrigger
-            ),
-        shape = shape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-        color = MaterialTheme.colorScheme.surfaceVariant
+            )
     ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-        }
+        Text(
+            text = label,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 
@@ -625,60 +678,101 @@ fun QuickActionButton(
     text: String,
     modifier: Modifier = Modifier,
     isPrimaryHighlight: Boolean = false,
+    tone: QuickKeyTone = QuickKeyTone.DEFAULT,
     isRepeatable: Boolean = false,
     cancelOnDrag: Boolean = false,
     onRelease: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(10.dp)
     val interactionSource = remember { MutableInteractionSource() }
-    Card(
+    val faceColor = when {
+        isPrimaryHighlight -> MaterialTheme.colorScheme.primaryContainer
+        tone == QuickKeyTone.CORE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
+        tone == QuickKeyTone.UTILITY -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.56f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f)
+    }
+    val borderColor = when {
+        isPrimaryHighlight -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        tone == QuickKeyTone.CORE -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+    }
+    val primaryTextColor = when {
+        isPrimaryHighlight -> MaterialTheme.colorScheme.onPrimaryContainer
+        tone == QuickKeyTone.CORE -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val interactionModifier = if (isRepeatable) {
+        Modifier
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick { onClick(); onRelease?.invoke(); true }
+            }
+            .indication(interactionSource, LocalIndication.current)
+            .repeatOnPress(
+                interactionSource = interactionSource,
+                cancelOnDrag = cancelOnDrag,
+                onRelease = onRelease,
+                onRepeat = onClick
+            )
+    } else {
+        Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            onClick = onClick
+        )
+    }
+
+    KeycapShell(
+        interactionSource = interactionSource,
+        faceColor = faceColor,
+        borderColor = borderColor,
+        cornerRadius = 11.dp,
+        lipDp = 2.dp,
         modifier = modifier
             .height(58.dp)
-            .pressScale(interactionSource, pressedScale = 0.95f)
-            .clip(shape)
-            .then(
-                if (isRepeatable) {
-                    Modifier
-                        .semantics(mergeDescendants = true) {
-                            role = Role.Button
-                            onClick { onClick(); onRelease?.invoke(); true }
-                        }
-                        .indication(interactionSource, LocalIndication.current)
-                        .repeatOnPress(
-                            interactionSource = interactionSource,
-                            cancelOnDrag = cancelOnDrag,
-                            onRelease = onRelease,
-                            onRepeat = onClick
-                        )
-                } else {
-                    Modifier.clickable(
-                        interactionSource = interactionSource,
-                        indication = LocalIndication.current,
-                        onClick = onClick
-                    )
-                }
-            ),
-        shape = shape,
-        colors = CardDefaults.cardColors(
-            containerColor = if (isPrimaryHighlight)
-                MaterialTheme.colorScheme.primaryContainer
-            else
-                MaterialTheme.colorScheme.surfaceVariant
-        )
+            .then(interactionModifier)
     ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val newlineIdx = text.indexOf('\n')
+        if (newlineIdx > 0 && newlineIdx < text.lastIndex) {
+            val primary = text.substring(0, newlineIdx)
+            val secondary = text.substring(newlineIdx + 1).replace('\n', ' ')
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = primary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryTextColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = secondary,
+                    fontSize = 9.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    color = primaryTextColor.copy(alpha = 0.68f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 12.sp,
                 lineHeight = 15.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                color = if (isPrimaryHighlight)
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                else
-                    MaterialTheme.colorScheme.onSurface
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = primaryTextColor,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
     }

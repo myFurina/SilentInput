@@ -28,8 +28,8 @@ impl fmt::Display for PickOption {
 pub fn expire_options(locale: Locale) -> Vec<PickOption> {
     vec![
         PickOption {
-            key: "never",
-            label: messages::OPT_EXPIRE_NEVER.get(locale),
+            key: "1h",
+            label: messages::OPT_EXPIRE_1H.get(locale),
         },
         PickOption {
             key: "24h",
@@ -40,8 +40,8 @@ pub fn expire_options(locale: Locale) -> Vec<PickOption> {
             label: messages::OPT_EXPIRE_7D.get(locale),
         },
         PickOption {
-            key: "1h",
-            label: messages::OPT_EXPIRE_1H.get(locale),
+            key: "never",
+            label: messages::OPT_EXPIRE_NEVER.get(locale),
         },
     ]
 }

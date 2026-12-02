@@ -485,7 +485,12 @@ pub async fn process_message(msg_str: &str, ctx: SessionContext<'_>) -> ProcessO
             if let Some(key_str) = map.get("key").and_then(|v| v.as_str()) {
                 if !key_str.is_empty() {
                     // Never log literal key strings so password keystrokes stay out of journald.
-                    ctx.input.emit_key_combination(key_str).await;
+                    let action = map.get("action").and_then(|v| v.as_str()).unwrap_or("tap");
+                    match action {
+                        "down" => ctx.input.set_key_hold(key_str, true, ctx.conn_id).await,
+                        "up" => ctx.input.set_key_hold(key_str, false, ctx.conn_id).await,
+                        _ => ctx.input.emit_key_combination(key_str).await,
+                    }
                 }
             }
         }

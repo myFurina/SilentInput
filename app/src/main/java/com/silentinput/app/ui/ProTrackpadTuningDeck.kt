@@ -24,8 +24,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -41,6 +47,24 @@ import com.silentinput.app.model.TuningCategory
 import com.silentinput.app.model.TuningParam
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+internal fun Modifier.horizontalRightFadeEdge(
+    fadeStartFraction: Float = 0.88f
+): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colorStops = arrayOf(
+                    0f to Color.Black,
+                    fadeStartFraction to Color.Black,
+                    1f to Color.Transparent
+                )
+            ),
+            blendMode = BlendMode.DstIn
+        )
+    }
 
 @Composable
 fun ProTrackpadTuningDeck(
@@ -86,12 +110,12 @@ fun ProTrackpadTuningDeck(
             // Row 1: Presets + Behavior Toggles + Reset & Close
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .horizontalRightFadeEdge(fadeStartFraction = 0.86f)
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -158,7 +182,11 @@ fun ProTrackpadTuningDeck(
                             onTuningChangeFinished()
                         }
                     )
+
+                    Spacer(modifier = Modifier.width(12.dp))
                 }
+
+                Spacer(modifier = Modifier.width(4.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
@@ -217,6 +245,7 @@ fun ProTrackpadTuningDeck(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalRightFadeEdge(fadeStartFraction = 0.88f)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -237,6 +266,7 @@ fun ProTrackpadTuningDeck(
                         }
                     )
                 }
+                Spacer(modifier = Modifier.width(12.dp))
             }
 
             // Row 4: Live Precision Tick-Mark Dial + Fine +/- Step Controls

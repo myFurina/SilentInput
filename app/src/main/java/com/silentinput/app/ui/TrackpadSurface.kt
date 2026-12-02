@@ -6,6 +6,7 @@ import android.view.MotionEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -61,7 +63,6 @@ private fun motionEventTimestampUs(event: MotionEvent): Long {
 fun TrackpadSurface(
     sensitivity: Float,
     tuning: TrackpadTuningConfig = TrackpadTuningConfig.fromLegacySensitivity(sensitivity),
-    naturalScrolling: Boolean = true,
     hiResScroll: Boolean = false,
     isHapticEnabled: Boolean = false,
     nativeTouchpadActive: Boolean = false,
@@ -109,7 +110,6 @@ fun TrackpadSurface(
     val currentTuning by rememberUpdatedState(tuning)
     val currentTotalPlaneRotationDeg by rememberUpdatedState(totalPlaneRotationDeg)
     val currentTouchpadMaxCoord by rememberUpdatedState(touchpadMaxCoord)
-    val currentNaturalScrolling by rememberUpdatedState(naturalScrolling)
     val currentHiResScroll by rememberUpdatedState(hiResScroll)
     val currentHapticEnabled by rememberUpdatedState(isHapticEnabled)
     val currentNativeTouchpadActive by rememberUpdatedState(nativeTouchpadActive)
@@ -324,14 +324,50 @@ fun TrackpadSurface(
 
     val dotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.14f)
     val tiltIndicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+    val touchGlowColor = MaterialTheme.colorScheme.primary
     val palmGuardFillColor = MaterialTheme.colorScheme.error.copy(alpha = 0.08f)
     val palmGuardLineColor = MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
     val showPalmGuard = showEdgeGuardOverlay && currentTuning.edgePalmMm > 0f
     val palmGuardMm = currentTuning.edgePalmMm
+    var visualTouchPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var visualTouchActive by remember { mutableStateOf(false) }
+    val touchGlowAlpha by animateFloatAsState(
+        targetValue = if (visualTouchActive) 1f else 0f,
+        animationSpec = tween(durationMillis = if (visualTouchActive) 80 else 220),
+        label = "touchGlowAlpha"
+    )
     Card(
         modifier = modifier
             .onSizeChanged { surfaceSizePx = it }
             .pointerInteropFilter { event ->
+                fun updateVisualOverlay() {
+                    if (validActivePointerIds.isEmpty() ||
+                        event.actionMasked == MotionEvent.ACTION_UP ||
+                        event.actionMasked == MotionEvent.ACTION_CANCEL
+                    ) {
+                        visualTouchActive = false
+                        return
+                    }
+                    val excludeIdx = if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+                        event.actionIndex
+                    } else {
+                        -1
+                    }
+                    val pts = ArrayList<Offset>(event.pointerCount.coerceAtMost(5))
+                    for (p in 0 until event.pointerCount) {
+                        if (p == excludeIdx) continue
+                        val pid = event.getPointerId(p)
+                        if (pid !in validActivePointerIds) continue
+                        pts.add(Offset(event.getX(p), event.getY(p)))
+                        if (pts.size >= 5) break
+                    }
+                    if (pts.isNotEmpty()) {
+                        visualTouchPoints = pts
+                        visualTouchActive = true
+                    } else {
+                        visualTouchActive = false
+                    }
+                }
                 fun handleNativeDown(pid: Int) {
                     view.requestUnbufferedDispatch(event)
                     cancelNativeEntryJob()
@@ -465,7 +501,6 @@ fun TrackpadSurface(
                                     dtMs = dtMs,
                                     density = density,
                                     sensitivity = tuningSnap.scrollSpeed,
-                                    naturalScrolling = currentNaturalScrolling,
                                     hiResScroll = currentHiResScroll,
                                     accumulator = flingAcc,
                                     friction = tuningSnap.scrollFlingFriction
@@ -575,6 +610,7 @@ fun TrackpadSurface(
                             dispatchNativeFrames(nativeFilter.onCancel(motionEventTimestampUs(event)))
                         }
                     }
+                    updateVisualOverlay()
                     return@pointerInteropFilter true
                 }
 
@@ -634,7 +670,6 @@ fun TrackpadSurface(
                         var sumHWheel = 0
                         val sens = currentSensitivity
                         val tuningSnap = currentTuning
-                        val natural = currentNaturalScrolling
                         val hiRes = currentHiResScroll
 
                         fun handleSampleOut(out: TrackpadGestureProcessor.FrameOutput) {
@@ -646,10 +681,8 @@ fun TrackpadSurface(
                             out.threeFingerGesture?.let { gesture ->
                                 triggerHaptic(HapticFeedbackConstants.LONG_PRESS)
                                 val combo = when (gesture) {
-                                    TrackpadGestureProcessor.ThreeFingerGesture.SWIPE_LEFT ->
-                                        if (natural) "ctrl+alt+right" else "ctrl+alt+left"
-                                    TrackpadGestureProcessor.ThreeFingerGesture.SWIPE_RIGHT ->
-                                        if (natural) "ctrl+alt+left" else "ctrl+alt+right"
+                                    TrackpadGestureProcessor.ThreeFingerGesture.SWIPE_LEFT -> "ctrl+alt+right"
+                                    TrackpadGestureProcessor.ThreeFingerGesture.SWIPE_RIGHT -> "ctrl+alt+left"
                                     TrackpadGestureProcessor.ThreeFingerGesture.SWIPE_UP,
                                     TrackpadGestureProcessor.ThreeFingerGesture.SWIPE_DOWN -> "super"
                                 }
@@ -670,7 +703,6 @@ fun TrackpadSurface(
                                 sampleTimeMs = sampleTimeMs,
                                 density = density,
                                 sensitivity = sens,
-                                naturalScrolling = natural,
                                 hiResScroll = hiRes,
                                 scrollSensitivityOverride = tuningSnap.scrollSpeed,
                                 pointerAccel = tuningSnap.pointerAccel,
@@ -754,6 +786,8 @@ fun TrackpadSurface(
                         true
                     }
                     else -> true
+                }.also {
+                    updateVisualOverlay()
                 }
             },
         shape = RoundedCornerShape(if (minimalStyle) 18.dp else 16.dp),
@@ -781,17 +815,27 @@ fun TrackpadSurface(
                         ydpi = ydpi,
                         fallbackDensity = fallbackDensity,
                         palmGuardFillColor = palmGuardFillColor,
-                        palmGuardLineColor = palmGuardLineColor
+                        palmGuardLineColor = palmGuardLineColor,
+                        activeTouchPoints = visualTouchPoints,
+                        touchGlowAlpha = touchGlowAlpha,
+                        touchGlowColor = touchGlowColor
                     )
                 },
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = resolvedHintText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (minimalStyle) 0.55f else 0.6f),
+                fontSize = 12.sp,
+                letterSpacing = 1.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                    alpha = when {
+                        isLeftHeld -> 0.72f
+                        minimalStyle -> 0.34f
+                        else -> 0.38f
+                    }
+                ),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                lineHeight = 22.sp
+                lineHeight = 20.sp
             )
         }
     }

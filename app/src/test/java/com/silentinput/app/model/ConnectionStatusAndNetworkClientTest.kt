@@ -438,6 +438,41 @@ class ConnectionStatusAndNetworkClientTest {
         )
         assertEquals("Status: Verifying pairing key...", lanDialogEn.text)
         assertEquals(StatusTone.PENDING, lanDialogEn.tone)
+
+        val compactLanZh = ConnectionStatusFormatter.formatCompactPillStatus(
+            mode = "lan",
+            isBtConnected = false,
+            isBtConnecting = false,
+            btLatencyMs = null,
+            isNetConnected = true,
+            isNetAuthenticated = true,
+            isNetReconnecting = false,
+            isNetEncrypted = true,
+            netConnectionError = null,
+            netLatencyMs = 12L,
+            activeServerIp = "192.168.1.20",
+            language = ResolvedLanguage.ZH
+        )
+        assertEquals("局域网 · 12ms", compactLanZh.text)
+        assertEquals(StatusTone.NORMAL, compactLanZh.tone)
+        assertTrue(compactLanZh.showTlsLock)
+
+        val compactUsbOffline = ConnectionStatusFormatter.formatCompactPillStatus(
+            mode = "usb",
+            isBtConnected = false,
+            isBtConnecting = false,
+            btLatencyMs = null,
+            isNetConnected = false,
+            isNetAuthenticated = false,
+            isNetReconnecting = false,
+            isNetEncrypted = true,
+            netConnectionError = "Unable to connect",
+            netLatencyMs = null,
+            activeServerIp = "127.0.0.1",
+            language = ResolvedLanguage.PL
+        )
+        assertEquals("USB · Rozłączono", compactUsbOffline.text)
+        assertEquals(StatusTone.ERROR, compactUsbOffline.tone)
     }
 
     @Test

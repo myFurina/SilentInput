@@ -17,8 +17,10 @@ pub enum IconKind {
     Copy,
     Eye,
     Refresh,
-    ChevronDown,
-    ChevronUp,
+    ChevronRight,
+    ThemeSystem,
+    ThemeLight,
+    ThemeDark,
     Minimize,
     Close,
 }
@@ -31,6 +33,10 @@ enum QuadIconKind {
     Copy,
     Eye,
     Key,
+    ChevronRight,
+    ThemeSystem,
+    ThemeLight,
+    ThemeDark,
     Minimize,
     Dot,
 }
@@ -204,6 +210,55 @@ where
             QuadIconKind::Minimize => {
                 fill_rect(renderer, 5.0, 11.2, 14.0, 1.7, 0.85);
             }
+            QuadIconKind::ChevronRight => {
+                let steps = 16;
+                for i in 0..=steps {
+                    let t = i as f32 / steps as f32;
+                    fill_circle(renderer, 9.5 + 5.0 * t, 7.0 + 5.0 * t, 1.75);
+                    fill_circle(renderer, 14.5 - 5.0 * t, 12.0 + 5.0 * t, 1.75);
+                }
+            }
+            QuadIconKind::ThemeSystem => {
+                stroke_rect(renderer, 3.0, 4.2, 18.0, 12.2, 2.2, stroke);
+                fill_rect(renderer, 10.9, 16.0, 2.2, 2.4, 0.4);
+                fill_rect(renderer, 7.2, 18.2, 9.6, 1.8, 0.9);
+            }
+            QuadIconKind::ThemeLight => {
+                let cx = 12.0_f32;
+                let cy = 12.0_f32;
+                let r_dot = 1.8_f32;
+                // Center sun disk (ring style via smaller circle + rays)
+                for i in 0..=16 {
+                    let ang = (i as f32 / 16.0) * std::f32::consts::TAU;
+                    fill_circle(renderer, cx + 3.4 * ang.cos(), cy + 3.4 * ang.sin(), 1.6);
+                }
+                for k in 0..8 {
+                    let ang = (k as f32 / 8.0) * std::f32::consts::TAU;
+                    for d in [7.2_f32, 8.7_f32] {
+                        fill_circle(renderer, cx + d * ang.cos(), cy + d * ang.sin(), r_dot);
+                    }
+                }
+            }
+            QuadIconKind::ThemeDark => {
+                // Crescent arc (opening toward upper-right)
+                let outer_r = 6.8_f32;
+                let cx = 12.2_f32;
+                let cy = 12.2_f32;
+                let start = 0.25 * std::f32::consts::PI;
+                let end = 1.62 * std::f32::consts::PI;
+                let steps = 28;
+                for i in 0..=steps {
+                    let t = i as f32 / steps as f32;
+                    let ang = start + (end - start) * t;
+                    let thickness = 1.45 + 0.95 * (t * std::f32::consts::PI).sin();
+                    fill_circle(
+                        renderer,
+                        cx + outer_r * ang.cos(),
+                        cy + outer_r * ang.sin(),
+                        thickness,
+                    );
+                }
+            }
         }
     }
 }
@@ -265,30 +320,28 @@ pub fn icon<'a, Message: 'a>(kind: IconKind, size: f32, color: Color) -> Element
         .center_x(Length::Fixed(size))
         .center_y(Length::Fixed(size))
         .into(),
-        IconKind::ChevronDown => container(
-            text("\u{e803}")
-                .font(ICED_ICONS)
-                .size((size * 0.82).round())
-                .color(color),
-        )
-        .width(Length::Fixed(size))
-        .height(Length::Fixed(size))
-        .center_x(Length::Fixed(size))
-        .center_y(Length::Fixed(size))
-        .into(),
-        IconKind::ChevronUp => container(
-            text("\u{e802}")
-                .font(ICED_ICONS)
-                .size((size * 0.82).round())
-                .color(color),
-        )
-        .width(Length::Fixed(size))
-        .height(Length::Fixed(size))
-        .center_x(Length::Fixed(size))
-        .center_y(Length::Fixed(size))
-        .into(),
         IconKind::Minimize => Element::new(QuadIcon {
             kind: QuadIconKind::Minimize,
+            size,
+            color,
+        }),
+        IconKind::ChevronRight => Element::new(QuadIcon {
+            kind: QuadIconKind::ChevronRight,
+            size,
+            color,
+        }),
+        IconKind::ThemeSystem => Element::new(QuadIcon {
+            kind: QuadIconKind::ThemeSystem,
+            size,
+            color,
+        }),
+        IconKind::ThemeLight => Element::new(QuadIcon {
+            kind: QuadIconKind::ThemeLight,
+            size,
+            color,
+        }),
+        IconKind::ThemeDark => Element::new(QuadIcon {
+            kind: QuadIconKind::ThemeDark,
             size,
             color,
         }),

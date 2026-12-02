@@ -22,16 +22,20 @@ mod tests {
     use std::time::Duration;
 
     use crate::acl::{
-        add_permanent_blacklist_ip, find_invalid_ip_patterns, get_bind_addresses, is_ip_allowed,
-        match_ip_pattern, remove_permanent_blacklist_ip, validate_ip_pattern,
+        add_permanent_blacklist_ip, add_permanent_blocked_bluetooth_device,
+        find_invalid_ip_patterns, get_bind_addresses, is_bluetooth_device_blocked, is_ip_allowed,
+        is_valid_bluetooth_mac, match_ip_pattern, normalize_bluetooth_mac,
+        remove_permanent_blacklist_ip, remove_permanent_blocked_bluetooth_device,
+        validate_ip_pattern,
     };
     use crate::certs::{self, ensure_certificates_at};
     use crate::i18n::Locale;
     use crate::pairing;
     use crate::config::{
         constant_time_token_eq, encode_base64_std, generate_pairing_token, generate_token_hex,
-        get_token_status_text_at, is_valid_strong_token, load_config_at,
-        load_config_without_rotation_at, save_config_at, SilentInputConfig, STRONG_TOKEN_LEN,
+        get_token_remaining_text_at, get_token_status_text_at, is_valid_strong_token,
+        load_config_at, load_config_without_rotation_at, save_config_at, SilentInputConfig,
+        STRONG_TOKEN_LEN,
     };
     use crate::keymap::{
         all_registered_keys, build_key_map, build_wtype_args, build_xdotool_args,
@@ -725,8 +729,9 @@ mod tests {
         use std::io::{BufRead, BufReader, Write as _};
 
         use crate::control::{
-            block_ip_at, disconnect_client_at, format_elapsed_duration, query_daemon_state_at,
-            unblock_ip_at, ActiveClientInfo, DaemonControlRequest, DaemonControlResponse,
+            block_bt_device_at, block_ip_at, disconnect_client_at, format_elapsed_duration,
+            query_daemon_state_at, unblock_bt_device_at, unblock_ip_at, ActiveClientInfo,
+            DaemonControlRequest, DaemonControlResponse,
         };
 
         let tmp = tempfile_dir("ctrl_sock");
@@ -735,7 +740,7 @@ mod tests {
         let listener = UnixListener::bind(paths.control_socket_file()).unwrap();
 
         let srv = thread::spawn(move || {
-            for _ in 0..4 {
+            for _ in 0..6 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut line = String::new();
@@ -752,6 +757,7 @@ mod tests {
                             connected_at: 100.0,
                         }],
                         blocked_ips: vec!["192.168.1.99".to_string()],
+                        blocked_bt_devices: vec!["AA:BB:CC:DD:EE:FF".to_string()],
                         disconnected: 0,
                         error: None,
                         touchpad_stats: None,
@@ -760,6 +766,7 @@ mod tests {
                         ok: true,
                         clients: vec![],
                         blocked_ips: vec![],
+                        blocked_bt_devices: vec![],
                         disconnected: usize::from(id == 7),
                         error: None,
                         touchpad_stats: None,
@@ -768,6 +775,7 @@ mod tests {
                         ok: true,
                         clients: vec![],
                         blocked_ips: vec![],
+                        blocked_bt_devices: vec![],
                         disconnected: 1,
                         error: None,
                         touchpad_stats: None,
@@ -776,6 +784,7 @@ mod tests {
                         ok: true,
                         clients: vec![],
                         blocked_ips: vec![],
+                        blocked_bt_devices: vec![],
                         disconnected: 1,
                         error: None,
                         touchpad_stats: None,
@@ -784,6 +793,7 @@ mod tests {
                         ok: true,
                         clients: vec![],
                         blocked_ips: vec![],
+                        blocked_bt_devices: vec![],
                         disconnected: 1,
                         error: None,
                         touchpad_stats: None,
@@ -792,6 +802,18 @@ mod tests {
                         ok: true,
                         clients: vec![],
                         blocked_ips: vec![],
+                        blocked_bt_devices: vec![],
+                        disconnected: 1,
+                        error: None,
+                        touchpad_stats: None,
+                    },
+                    DaemonControlRequest::BlockBt { .. }
+                    | DaemonControlRequest::UnblockBt { .. }
+                    | DaemonControlRequest::UnblockAllBt => DaemonControlResponse {
+                        ok: true,
+                        clients: vec![],
+                        blocked_ips: vec![],
+                        blocked_bt_devices: vec![],
                         disconnected: 1,
                         error: None,
                         touchpad_stats: None,
@@ -801,6 +823,7 @@ mod tests {
                         ok: true,
                         clients: vec![],
                         blocked_ips: vec![],
+                        blocked_bt_devices: vec![],
                         disconnected: 0,
                         error: None,
                         touchpad_stats: None,
@@ -817,14 +840,66 @@ mod tests {
         assert_eq!(snap.clients[0].id, 7);
         assert_eq!(snap.clients[0].transport, "lan_udp");
         assert_eq!(snap.blocked_ips, vec!["192.168.1.99"]);
+        assert_eq!(snap.blocked_bt_devices, vec!["AA:BB:CC:DD:EE:FF"]);
         assert_eq!(disconnect_client_at(&paths, 7), Some(1));
         assert_eq!(block_ip_at(&paths, "192.168.1.99"), Ok(1));
         assert_eq!(unblock_ip_at(&paths, "192.168.1.99"), Some(1));
+        assert_eq!(block_bt_device_at(&paths, "AA:BB:CC:DD:EE:FF"), Ok(1));
+        assert_eq!(unblock_bt_device_at(&paths, "AA:BB:CC:DD:EE:FF"), Some(1));
         assert_eq!(format_elapsed_duration(65, Locale::En), "1m 5s");
         assert_eq!(format_elapsed_duration(65, Locale::ZhHans), "1分5秒");
         assert_eq!(format_elapsed_duration(65, Locale::Pl), "1 min 5 s");
 
         srv.join().unwrap();
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn bluetooth_blocklist_and_token_remaining_text_work_cleanly() {
+        assert_eq!(
+            normalize_bluetooth_mac("Bluetooth(/org/bluez/hci0/dev_aa_bb_cc_11_22_33)"),
+            "AA:BB:CC:11:22:33"
+        );
+        assert_eq!(normalize_bluetooth_mac("aa-bb-cc-11-22-33"), "AA:BB:CC:11:22:33");
+        assert!(is_valid_bluetooth_mac("aa:bb:cc:11:22:33"));
+        assert!(!is_valid_bluetooth_mac("not-a-mac"));
+
+        let mut list = Vec::new();
+        assert_eq!(add_permanent_blocked_bluetooth_device(&mut list, "aa_bb_cc_11_22_33"), Ok(true));
+        assert_eq!(add_permanent_blocked_bluetooth_device(&mut list, "AA:BB:CC:11:22:33"), Ok(false));
+        assert!(add_permanent_blocked_bluetooth_device(&mut list, "invalid").is_err());
+
+        let cfg = SilentInputConfig {
+            blocked_bluetooth_devices: list.clone(),
+            ..SilentInputConfig::default()
+        };
+        assert!(is_bluetooth_device_blocked("aa-bb-cc-11-22-33", &cfg));
+        assert!(!is_bluetooth_device_blocked("11:22:33:44:55:66", &cfg));
+        assert!(remove_permanent_blocked_bluetooth_device(&mut list, "aa:bb:cc:11:22:33"));
+        assert!(list.is_empty());
+
+        let never_cfg = SilentInputConfig {
+            token_expire_mode: "never".to_string(),
+            ..SilentInputConfig::default()
+        };
+        assert_eq!(get_token_remaining_text_at(&never_cfg, Locale::ZhHans, 1000.0), None);
+
+        let d7 = SilentInputConfig {
+            token_expire_mode: "7d".to_string(),
+            token_created_at: 1000.0,
+            ..SilentInputConfig::default()
+        };
+        assert_eq!(
+            get_token_remaining_text_at(&d7, Locale::ZhHans, 1000.0 + 3600.0),
+            Some("剩余 167小时0分".to_string())
+        );
+        assert_eq!(
+            get_token_remaining_text_at(&d7, Locale::En, 1000.0 + 3600.0),
+            Some("167h 0m left".to_string())
+        );
+        assert_eq!(
+            get_token_remaining_text_at(&d7, Locale::ZhHans, 1000.0 + 700_000.0),
+            Some("已到期，下次连接时轮换".to_string())
+        );
     }
 }

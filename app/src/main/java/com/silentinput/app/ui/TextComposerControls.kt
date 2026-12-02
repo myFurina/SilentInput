@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -31,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -117,33 +119,39 @@ internal fun ConnectedModeSegment(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val bg by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
         animationSpec = tween(SilentMotion.DURATION_STATE_MS),
         label = "modeSegBg"
     )
     val fg by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = tween(SilentMotion.DURATION_STATE_MS),
         label = "modeSegFg"
     )
     Surface(
         modifier = Modifier
-            .clip(RoundedCornerShape(11.dp))
+            .clip(CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick
             ),
-        shape = RoundedCornerShape(11.dp),
-        color = bg
+        shape = CircleShape,
+        color = bg,
+        shadowElevation = if (selected) 1.dp else 0.dp,
+        border = if (selected) {
+            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.20f))
+        } else {
+            null
+        }
     ) {
         Text(
             text = label,
             fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = fg,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
         )
     }
 }
@@ -156,7 +164,11 @@ internal fun TonalOptionTogglePill(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val bg by animateColorAsState(
-        targetValue = if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        targetValue = if (checked) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        },
         animationSpec = tween(SilentMotion.DURATION_STATE_MS),
         label = "optPillBg"
     )
@@ -165,9 +177,19 @@ internal fun TonalOptionTogglePill(
         animationSpec = tween(SilentMotion.DURATION_STATE_MS),
         label = "optPillFg"
     )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
+        },
+        animationSpec = tween(SilentMotion.DURATION_STATE_MS),
+        label = "optPillBorder"
+    )
     Surface(
         modifier = Modifier
-            .clip(RoundedCornerShape(11.dp))
+            .height(30.dp)
+            .clip(CircleShape)
             .pressScale(interactionSource, pressedScale = 0.95f)
             .clickable(
                 interactionSource = interactionSource,
@@ -175,11 +197,12 @@ internal fun TonalOptionTogglePill(
                 onClick = onToggle
             )
             .animateContentSize(animationSpec = tween(150)),
-        shape = RoundedCornerShape(11.dp),
-        color = bg
+        shape = CircleShape,
+        color = bg,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
@@ -193,8 +216,8 @@ internal fun TonalOptionTogglePill(
             }
             Text(
                 text = label,
-                fontSize = 11.sp,
-                fontWeight = if (checked) FontWeight.Medium else FontWeight.Normal,
+                fontSize = 11.5.sp,
+                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
                 color = fg,
                 maxLines = 1
             )
@@ -211,6 +234,7 @@ internal fun TonalActionEditKey(
     cornerRadius: androidx.compose.ui.unit.Dp = 10.dp,
     containerColor: Color,
     contentColor: Color,
+    border: BorderStroke? = null,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
@@ -226,7 +250,8 @@ internal fun TonalActionEditKey(
                 onClick = onClick
             ),
         shape = shape,
-        color = containerColor
+        color = containerColor,
+        border = border
     ) {
         Box(
             modifier = Modifier
@@ -234,7 +259,14 @@ internal fun TonalActionEditKey(
                 .padding(horizontal = horizontalPadding),
             contentAlignment = Alignment.Center
         ) {
-            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = contentColor, maxLines = 1)
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -250,6 +282,7 @@ internal fun RepeatableEditKey(
     fontWeight: FontWeight = FontWeight.SemiBold,
     containerColor: Color,
     contentColor: Color,
+    border: BorderStroke? = null,
     onRepeat: () -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
@@ -270,7 +303,8 @@ internal fun RepeatableEditKey(
                 onRepeat = onRepeat
             ),
         shape = shape,
-        color = containerColor
+        color = containerColor,
+        border = border
     ) {
         Box(
             modifier = Modifier
@@ -278,7 +312,14 @@ internal fun RepeatableEditKey(
                 .padding(horizontal = horizontalPadding),
             contentAlignment = Alignment.Center
         ) {
-            Text(label, fontSize = fontSize, fontWeight = fontWeight, color = contentColor, maxLines = 1)
+            Text(
+                text = label,
+                fontSize = fontSize,
+                fontWeight = fontWeight,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -288,8 +329,10 @@ internal fun RepeatableEditKey(
 internal fun ImeSwitchMenuButton(
     label: String,
     activeImeShortcut: String,
+    modifier: Modifier = Modifier,
     containerColor: Color,
     contentColor: Color,
+    border: BorderStroke? = null,
     horizontalPadding: androidx.compose.ui.unit.Dp,
     verticalPadding: androidx.compose.ui.unit.Dp = 0.dp,
     height: androidx.compose.ui.unit.Dp? = null,
@@ -322,11 +365,12 @@ internal fun ImeSwitchMenuButton(
             }
         )
 
-    Box {
+    Box(modifier = modifier, propagateMinConstraints = true) {
         Surface(
             modifier = surfaceModifier,
             shape = shape,
-            color = containerColor
+            color = containerColor,
+            border = border
         ) {
             Box(
                 modifier = Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding),
@@ -337,7 +381,8 @@ internal fun ImeSwitchMenuButton(
                     fontSize = fontSize,
                     fontWeight = fontWeight,
                     color = contentColor,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

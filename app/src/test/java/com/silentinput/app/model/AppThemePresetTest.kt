@@ -1,10 +1,37 @@
 package com.silentinput.app.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppThemePresetTest {
+
+    @Test
+    fun `theme modes have unique keys, default to system, and resolve dark state`() {
+        val values = AppThemeMode.values()
+        assertEquals(3, values.size)
+        assertEquals(3, values.map { it.prefValue }.toSet().size)
+        for (mode in values) {
+            assertTrue(mode.prefValue.isNotBlank())
+            assertEquals(mode, AppThemeMode.fromPref(mode.prefValue))
+        }
+        assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromPref(null))
+        assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromPref("unknown"))
+
+        assertTrue(AppThemeMode.SYSTEM.resolveDark(true))
+        assertFalse(AppThemeMode.SYSTEM.resolveDark(false))
+        assertFalse(AppThemeMode.LIGHT.resolveDark(true))
+        assertFalse(AppThemeMode.LIGHT.resolveDark(false))
+        assertTrue(AppThemeMode.DARK.resolveDark(true))
+        assertTrue(AppThemeMode.DARK.resolveDark(false))
+
+        assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromLegacyDarkMode(null, null))
+        assertEquals(AppThemeMode.DARK, AppThemeMode.fromLegacyDarkMode(null, true))
+        assertEquals(AppThemeMode.LIGHT, AppThemeMode.fromLegacyDarkMode(null, false))
+        assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromLegacyDarkMode("system", true))
+        assertEquals(AppThemeMode.LIGHT, AppThemeMode.fromLegacyDarkMode("light", true))
+    }
 
     @Test
     fun `all 7 light theme presets have unique keys and roundtrip safely`() {

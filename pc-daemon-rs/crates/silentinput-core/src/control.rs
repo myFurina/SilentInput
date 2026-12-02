@@ -24,6 +24,7 @@ pub struct ActiveClientInfo {
 pub struct DaemonControlSnapshot {
     pub clients: Vec<ActiveClientInfo>,
     pub blocked_ips: Vec<String>,
+    pub blocked_bt_devices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -35,6 +36,9 @@ pub enum DaemonControlRequest {
     BlockIp { ip: String },
     UnblockIp { ip: String },
     UnblockAll,
+    BlockBt { mac: String },
+    UnblockBt { mac: String },
+    UnblockAllBt,
     TouchpadStats {
         #[serde(default)]
         reset: bool,
@@ -51,6 +55,8 @@ pub struct DaemonControlResponse {
     pub clients: Vec<ActiveClientInfo>,
     #[serde(default)]
     pub blocked_ips: Vec<String>,
+    #[serde(default)]
+    pub blocked_bt_devices: Vec<String>,
     #[serde(default)]
     pub disconnected: usize,
     #[serde(default)]
@@ -103,6 +109,7 @@ pub fn query_daemon_state_at(paths: &SilentInputPaths) -> Option<DaemonControlSn
         Some(DaemonControlSnapshot {
             clients: resp.clients,
             blocked_ips: resp.blocked_ips,
+            blocked_bt_devices: resp.blocked_bt_devices,
         })
     } else {
         None
@@ -191,6 +198,58 @@ pub fn unblock_ip(ip: &str) -> Option<usize> {
 
 pub fn unblock_all_ips() -> Option<usize> {
     unblock_all_ips_at(&SilentInputPaths::system())
+}
+
+pub fn block_bt_device_at(paths: &SilentInputPaths, mac: &str) -> Result<usize, String> {
+    let resp = send_control_request_at(
+        paths,
+        &DaemonControlRequest::BlockBt {
+            mac: mac.to_string(),
+        },
+    )
+    .ok_or_else(|| "Control socket unavailable".to_string())?;
+    if resp.ok {
+        Ok(resp.disconnected)
+    } else {
+        Err(resp
+            .error
+            .unwrap_or_else(|| "Failed to block Bluetooth device".to_string()))
+    }
+}
+
+pub fn unblock_bt_device_at(paths: &SilentInputPaths, mac: &str) -> Option<usize> {
+    let resp = send_control_request_at(
+        paths,
+        &DaemonControlRequest::UnblockBt {
+            mac: mac.to_string(),
+        },
+    )?;
+    if resp.ok {
+        Some(resp.disconnected)
+    } else {
+        None
+    }
+}
+
+pub fn unblock_all_bt_devices_at(paths: &SilentInputPaths) -> Option<usize> {
+    let resp = send_control_request_at(paths, &DaemonControlRequest::UnblockAllBt)?;
+    if resp.ok {
+        Some(resp.disconnected)
+    } else {
+        None
+    }
+}
+
+pub fn block_bt_device(mac: &str) -> Result<usize, String> {
+    block_bt_device_at(&SilentInputPaths::system(), mac)
+}
+
+pub fn unblock_bt_device(mac: &str) -> Option<usize> {
+    unblock_bt_device_at(&SilentInputPaths::system(), mac)
+}
+
+pub fn unblock_all_bt_devices() -> Option<usize> {
+    unblock_all_bt_devices_at(&SilentInputPaths::system())
 }
 
 pub fn query_touchpad_stats_at(

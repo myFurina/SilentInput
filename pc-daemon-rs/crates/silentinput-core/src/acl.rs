@@ -239,3 +239,69 @@ pub fn find_invalid_ip_patterns_for(items: &[String], locale: Locale) -> Vec<(St
 pub fn find_invalid_ip_patterns(items: &[String]) -> Vec<(String, &'static str)> {
     find_invalid_ip_patterns_for(items, Locale::ZhHans)
 }
+
+/// Canonicalize a Bluetooth device identifier (`"Bluetooth(/org/bluez/hci0/dev_aa_bb_cc_dd_ee_ff)"`,
+/// `"aa-bb-cc-dd-ee-ff"`, etc.) into uppercase `AA:BB:CC:DD:EE:FF`.
+pub fn normalize_bluetooth_mac(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let candidate = trimmed
+        .strip_prefix("Bluetooth(")
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(trimmed);
+    let tail = if let Some(idx) = candidate.rfind("/dev_") {
+        &candidate[idx + 5..]
+    } else {
+        candidate
+    };
+    tail.trim()
+        .replace(['_', '-'], ":")
+        .to_ascii_uppercase()
+}
+
+pub fn is_valid_bluetooth_mac(raw: &str) -> bool {
+    let mac = normalize_bluetooth_mac(raw);
+    let parts: Vec<&str> = mac.split(':').collect();
+    parts.len() == 6
+        && parts
+            .iter()
+            .all(|part| part.len() == 2 && part.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+pub fn is_bluetooth_device_blocked(mac: &str, config: &SilentInputConfig) -> bool {
+    let normalized = normalize_bluetooth_mac(mac);
+    if normalized.is_empty() {
+        return false;
+    }
+    config
+        .blocked_bluetooth_devices
+        .iter()
+        .any(|existing| normalize_bluetooth_mac(existing) == normalized)
+}
+
+pub fn add_permanent_blocked_bluetooth_device(
+    blocked: &mut Vec<String>,
+    raw_mac: &str,
+) -> Result<bool, &'static str> {
+    let normalized = normalize_bluetooth_mac(raw_mac);
+    if !is_valid_bluetooth_mac(&normalized) {
+        return Err("Invalid Bluetooth MAC address");
+    }
+    if blocked
+        .iter()
+        .any(|existing| normalize_bluetooth_mac(existing) == normalized)
+    {
+        return Ok(false);
+    }
+    blocked.push(normalized);
+    Ok(true)
+}
+
+pub fn remove_permanent_blocked_bluetooth_device(blocked: &mut Vec<String>, raw_mac: &str) -> bool {
+    let normalized = normalize_bluetooth_mac(raw_mac);
+    if normalized.is_empty() {
+        return false;
+    }
+    let before = blocked.len();
+    blocked.retain(|existing| normalize_bluetooth_mac(existing) != normalized);
+    blocked.len() != before
+}

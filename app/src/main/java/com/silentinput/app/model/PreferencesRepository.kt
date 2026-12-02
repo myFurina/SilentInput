@@ -25,6 +25,7 @@ internal class PreferencesRepository(
         const val KEY_FAVORITE_BT_ADDRESSES = "favorite_bt_addresses"
         const val KEY_HAPTIC_ENABLED = "haptic_enabled"
         const val KEY_DARK_MODE = "dark_mode"
+        const val KEY_THEME_MODE = "theme_mode"
         const val KEY_LIGHT_THEME_PRESET = "light_theme_preset"
         const val KEY_DARK_THEME_PRESET = "dark_theme_preset"
         const val KEY_APP_LANGUAGE = "app_language"
@@ -70,6 +71,22 @@ internal class PreferencesRepository(
         prefs.edit().apply {
             credentialStore.putString(this, key, value)
         }.apply()
+    }
+
+    fun loadThemeMode(): AppThemeMode {
+        val legacyDarkMode = if (prefs.contains(KEY_DARK_MODE)) {
+            prefs.getBoolean(KEY_DARK_MODE, true)
+        } else {
+            null
+        }
+        return AppThemeMode.fromLegacyDarkMode(
+            storedThemeMode = prefs.getString(KEY_THEME_MODE, null),
+            legacyDarkMode = legacyDarkMode
+        )
+    }
+
+    fun saveThemeMode(mode: AppThemeMode) {
+        putString(KEY_THEME_MODE, mode.prefValue)
     }
 
     fun loadTrackpadTuning(): TrackpadTuningConfig =

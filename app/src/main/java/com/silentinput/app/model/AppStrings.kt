@@ -291,10 +291,16 @@ interface AppStrings {
     val btComputerDevice: (address: String) -> String
     val btRowConnecting: String
     val btRowConnect: String
+    val btShowMoreDevices: (count: Int) -> String
+    val btHideMoreDevices: String
     val collapseDesc: String
     val expandDesc: String
 
     // More Settings & Language
+    val settingsSectionAppearance: String
+    val settingsSectionInput: String
+    val settingsSectionTextTools: String
+    val lanManualConfigTitle: String
     val moreSettingsTitle: String
     val moreSettingsSummary: (silentOn: Boolean, darkOn: Boolean, langLabel: String, snippetCount: Int) -> String
     val languageSettingTitle: String
@@ -308,18 +314,13 @@ interface AppStrings {
     val languageShortZhHant: String
     val languageShortEn: String
     val languageShortPl: String
-    val silentModeTitle: String
-    val silentModeSubtitle: String
+    val hapticFeedbackTitle: String
     val darkModeTitle: String
     val darkModeSubtitle: String
     val lightThemeTitle: String
     val darkThemeTitle: String
     val inlineTrackpadTitle: String
     val inlineTrackpadSubtitle: String
-    val nativeTouchpadTitle: String
-    val nativeTouchpadSubtitle: String
-    val naturalScrollingTitle: String
-    val naturalScrollingSubtitle: String
     val imeSwitchTitle: String
     val imeSwitchSubtitle: String
     val imeSwitchPresetCustom: String

@@ -33,6 +33,7 @@ pub(crate) struct ProbeSnapshot {
     pub(crate) host_ips: Vec<String>,
     pub(crate) active_clients: Vec<ActiveClientInfo>,
     pub(crate) blocked_ips: Vec<String>,
+    pub(crate) blocked_bt_devices: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +51,7 @@ pub(crate) enum ActivePage {
     #[default]
     Home,
     Settings,
+    AdvancedSettings,
 }
 
 #[derive(Debug, Clone)]
@@ -73,7 +75,7 @@ pub(crate) enum Message {
     WindowUnfocused,
     OpenHome,
     OpenSettings,
-    ToggleAdvancedSettings,
+    OpenAdvancedSettings,
     ToggleService(bool),
     ServiceActionFinished(bool, String),
     ToggleAutostart(bool),
@@ -92,13 +94,19 @@ pub(crate) enum Message {
     OpenDisconnectClientModal(ActiveClientInfo),
     ConfirmDisconnectClientOnly(u64),
     ConfirmDisconnectAndBlockIp { id: u64, ip: String },
+    ConfirmDisconnectAndBlockBt { id: u64, mac: String },
     ConfirmDisconnectAndRotateKey(u64),
     DisconnectAllClients,
     PromoteBlockedIpToPermanent(String),
+    PromoteBlockedBtToPermanent(String),
     ClearBlacklist,
+    RemovePermanentBlockedBtDevice(String),
+    ClearPermanentBlockedBtDevices,
     UnblockIp(String),
-    UnblockAllIps,
+    UnblockBtDevice(String),
+    UnblockAllBlocked,
     CopyIp(String),
+    OpenExternalUrl(&'static str),
     AclModeSelected(PickOption),
     WhitelistChanged(String),
     BlacklistChanged(String),
@@ -136,7 +144,6 @@ pub(crate) struct ControlCenterState {
     pub(crate) window_focused: bool,
     pub(crate) mono_font: Font,
     pub(crate) page: ActivePage,
-    pub(crate) advanced_expanded: bool,
     pub(crate) show_key: bool,
     pub(crate) running: bool,
     pub(crate) pid: i32,
@@ -145,6 +152,7 @@ pub(crate) struct ControlCenterState {
     pub(crate) host_ips: Vec<String>,
     pub(crate) active_clients: Vec<ActiveClientInfo>,
     pub(crate) blocked_ips: Vec<String>,
+    pub(crate) blocked_bt_devices: Vec<String>,
     pub(crate) whitelist_input: String,
     pub(crate) blacklist_input: String,
     pub(crate) config_generation: u64,
@@ -237,6 +245,14 @@ impl ControlCenterState {
                     key: keyboard::Key::Named(keyboard::key::Named::Escape),
                     ..
                 } => Some(Message::CloseModal),
+                _ => None,
+            })
+        } else if !self.uninstall_in_flight && self.page == ActivePage::AdvancedSettings {
+            keyboard::listen().filter_map(|event| match event {
+                keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                } => Some(Message::OpenSettings),
                 _ => None,
             })
         } else if !self.uninstall_in_flight && self.page == ActivePage::Settings {

@@ -1,5 +1,34 @@
 package com.silentinput.app.model
 
+enum class AppThemeMode(val prefValue: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark");
+
+    fun resolveDark(isSystemInDarkTheme: Boolean): Boolean = when (this) {
+        SYSTEM -> isSystemInDarkTheme
+        LIGHT -> false
+        DARK -> true
+    }
+
+    companion object {
+        fun fromPref(value: String?): AppThemeMode {
+            return values().firstOrNull { it.prefValue == value } ?: SYSTEM
+        }
+
+        fun fromLegacyDarkMode(storedThemeMode: String?, legacyDarkMode: Boolean?): AppThemeMode {
+            if (!storedThemeMode.isNullOrBlank()) {
+                return fromPref(storedThemeMode)
+            }
+            return when (legacyDarkMode) {
+                true -> DARK
+                false -> LIGHT
+                null -> SYSTEM
+            }
+        }
+    }
+}
+
 enum class LightThemePreset(val prefValue: String, val displayName: String) {
     DEFAULT_LIGHT("default_light", "Default Light"),
     LEGACY_LIGHT("legacy_light", "Legacy Light"),

@@ -4,10 +4,9 @@ mod settings;
 
 
 use iced::widget::{
-    button, column, container, opaque, row, space,
-    text,
+    button, column, container, opaque, row, space, text, tooltip, Stack,
 };
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Padding};
 
 use crate::icons::{icon, status_dot, IconKind};
 use crate::messages;
@@ -45,31 +44,26 @@ impl ControlCenterState {
         let page_view = match self.page {
             ActivePage::Home => self.view_home(),
             ActivePage::Settings => self.view_settings(),
+            ActivePage::AdvancedSettings => self.view_advanced_settings(),
         };
 
-        let mut base_col = column![
+        let base_col = column![
             self.view_titlebar(),
             container(page_view).height(Length::Fill),
         ]
         .height(Length::Fill);
-        if let Some(toast_msg) = &self.toast {
-            base_col = base_col.push(
-                container(
-                    container(text(toast_msg.clone()).size(13))
-                        .style(style::toast_style)
-                        .padding([8, 16]),
-                )
-                .width(Length::Fill)
-                .center_x(Length::Fill)
-                .padding([4, 12]),
-            );
-        }
 
         let base: Element<'_, Message> = container(base_col)
             .style(style::window_frame_style)
             .width(Length::Fill)
             .height(Length::Fill)
             .into();
+
+        if self.modal.is_none() && self.toast.is_none() {
+            return base;
+        }
+
+        let mut layers = Stack::new().push(base);
 
         if let Some(modal) = &self.modal {
             let dialog: Element<'_, Message> = self.view_modal(modal);
@@ -87,10 +81,29 @@ impl ControlCenterState {
                 .height(Length::Fill),
             );
 
-            iced::widget::stack![base, backdrop].into()
-        } else {
-            base
+            layers = layers.push(backdrop);
         }
+
+        if let Some(toast_msg) = &self.toast {
+            let toast_layer = container(
+                container(text(toast_msg.clone()).size(13))
+                    .style(style::toast_style)
+                    .padding([8, 16]),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::End)
+            .padding(Padding {
+                top: 0.0,
+                right: 16.0,
+                bottom: 14.0,
+                left: 16.0,
+            });
+            layers = layers.push(toast_layer);
+        }
+
+        layers.into()
     }
 }
 
@@ -106,6 +119,23 @@ pub(crate) fn circle_icon_button<'a>(
         .into()
 }
 
+pub(crate) fn icon_button_with_tooltip<'a>(
+    kind: IconKind,
+    color: iced::Color,
+    tip: &'a str,
+    msg: Message,
+) -> Element<'a, Message> {
+    tooltip(
+        circle_icon_button(kind, color, msg),
+        text(tip).size(12),
+        tooltip::Position::Bottom,
+    )
+    .style(style::tooltip_style)
+    .gap(6.0)
+    .padding(6.0)
+    .into()
+}
+
 pub(crate) fn setting_row<'a>(
     label: &'a str,
     control: impl Into<Element<'a, Message>>,
@@ -118,22 +148,41 @@ pub(crate) fn setting_row<'a>(
     .into()
 }
 
+pub(crate) fn section_header<'a>(title: &'a str, muted: iced::Color) -> Element<'a, Message> {
+    container(text(title).size(12).color(muted))
+        .padding(Padding {
+            top: 0.0,
+            right: 4.0,
+            bottom: 6.0,
+            left: 4.0,
+        })
+        .into()
+}
+
+pub(crate) fn card_shell<'a>(body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(body)
+        .style(style::card_style)
+        .padding([12, 16])
+        .width(Length::Fill)
+        .into()
+}
+
+pub(crate) fn row_divider<'a>() -> Element<'a, Message> {
+    container(space().width(Length::Fill).height(Length::Fixed(1.0)))
+        .style(style::divider_style)
+        .width(Length::Fill)
+        .into()
+}
+
 pub(crate) fn section_card<'a>(
     title: &'a str,
     muted: iced::Color,
     body: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    container(
-        column![
-            text(title).size(12).color(muted),
-            body.into(),
-        ]
-        .spacing(12),
-    )
-    .style(style::card_style)
-    .padding(18)
-    .width(Length::Fill)
-    .into()
+    column![section_header(title, muted), card_shell(body)]
+        .spacing(0)
+        .width(Length::Fill)
+        .into()
 }
 
 pub(crate) fn theme_swatch_dots<'a>(palette: GuiPalette) -> Element<'a, Message> {

@@ -8,6 +8,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use silentinput_core::acl::is_bluetooth_device_blocked;
 use silentinput_core::config::{load_config, load_config_without_rotation, SilentInputConfig};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{
@@ -330,6 +331,20 @@ impl SilentInputProfile {
             println!("[SilentInput] Rejected unpaired Bluetooth device: {dev_path}");
             drop(owned_fd);
             return Ok(());
+        }
+
+        let bt_mac = format_bluetooth_peer(&dev_path);
+        if self.deps.conn_registry.is_bt_blocked(&bt_mac) {
+            println!("[SilentInput] Rejected temporarily blocked Bluetooth device: {bt_mac}");
+            drop(owned_fd);
+            return Ok(());
+        }
+        if let Ok(cfg) = tokio::task::spawn_blocking(load_config_without_rotation).await {
+            if is_bluetooth_device_blocked(&bt_mac, &cfg) {
+                println!("[SilentInput] Rejected permanently blocked Bluetooth device: {bt_mac}");
+                drop(owned_fd);
+                return Ok(());
+            }
         }
 
         let stream = match AsyncRfcommStream::from_owned_fd(owned_fd) {

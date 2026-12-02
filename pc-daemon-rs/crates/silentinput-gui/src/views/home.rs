@@ -11,7 +11,7 @@ use crate::icons::{icon, IconKind};
 use crate::messages;
 use crate::style::{self};
 use crate::state::*;
-use super::{circle_icon_button, modals::build_qr_code_element};
+use super::{icon_button_with_tooltip, modals::build_qr_code_element};
 
 impl ControlCenterState {
     pub(crate) fn view_home(&self) -> Element<'_, Message> {
@@ -33,9 +33,24 @@ impl ControlCenterState {
                 .style(style::toggler_style)
                 .size(22),
             space::horizontal(),
-            circle_icon_button(IconKind::Logs, primary, Message::OpenLogs),
-            circle_icon_button(IconKind::Help, primary, Message::OpenHelp),
-            circle_icon_button(IconKind::Settings, primary, Message::OpenSettings),
+            icon_button_with_tooltip(
+                IconKind::Logs,
+                primary,
+                messages::TOOLTIP_LOGS.get(locale),
+                Message::OpenLogs,
+            ),
+            icon_button_with_tooltip(
+                IconKind::Help,
+                primary,
+                messages::TOOLTIP_HELP.get(locale),
+                Message::OpenHelp,
+            ),
+            icon_button_with_tooltip(
+                IconKind::Settings,
+                primary,
+                messages::TOOLTIP_SETTINGS.get(locale),
+                Message::OpenSettings,
+            ),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -196,19 +211,20 @@ impl ControlCenterState {
             home_col = home_col.push(conn_card);
         }
 
-        if self.running && !self.blocked_ips.is_empty() {
-            let title = messages::HOME_BLOCKED_IPS.fmt1(locale, &self.blocked_ips.len());
+        let total_blocked = self.blocked_ips.len() + self.blocked_bt_devices.len();
+        if self.running && total_blocked > 0 {
+            let title = messages::HOME_BLOCKED_DEVICES.fmt1(locale, &total_blocked);
             let mut blk_header = row![
                 text(title).size(12).color(muted),
                 space::horizontal(),
             ]
             .align_y(Alignment::Center);
-            if self.blocked_ips.len() > 1 {
+            if total_blocked > 1 {
                 blk_header = blk_header.push(
                     button(text(messages::HOME_UNBLOCK_ALL.get(locale)).size(11))
                         .style(style::pill_button_style)
                         .padding([4, 10])
-                        .on_press(Message::UnblockAllIps),
+                        .on_press(Message::UnblockAllBlocked),
                 );
             }
             let mut blk_rows = column![blk_header].spacing(10);
@@ -220,7 +236,7 @@ impl ControlCenterState {
                                 .font(self.mono_font)
                                 .size(13)
                                 .color(primary),
-                            text(messages::HOME_CLEARS_ON_RESTART.get(locale))
+                            text(messages::HOME_TAG_LAN_TEMP.get(locale))
                                 .size(11)
                                 .color(muted),
                         ]
@@ -234,6 +250,33 @@ impl ControlCenterState {
                             .style(style::pill_button_style)
                             .padding([6, 10])
                             .on_press(Message::UnblockIp(ip.clone())),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                );
+            }
+            for mac in &self.blocked_bt_devices {
+                blk_rows = blk_rows.push(
+                    row![
+                        column![
+                            text(mac.as_str())
+                                .font(self.mono_font)
+                                .size(13)
+                                .color(primary),
+                            text(messages::HOME_TAG_BT_TEMP.get(locale))
+                                .size(11)
+                                .color(muted),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        button(text(messages::HOME_PERMANENT_BLOCK.get(locale)).size(12))
+                            .style(style::danger_button_style)
+                            .padding([6, 10])
+                            .on_press(Message::PromoteBlockedBtToPermanent(mac.clone())),
+                        button(text(messages::HOME_UNBLOCK.get(locale)).size(12))
+                            .style(style::pill_button_style)
+                            .padding([6, 10])
+                            .on_press(Message::UnblockBtDevice(mac.clone())),
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),
@@ -255,6 +298,7 @@ impl ControlCenterState {
                     left: 22.0,
                 }),
             )
+            .style(style::slim_scrollable_style)
             .height(Length::Fill),
         )
         .width(Length::Fill)

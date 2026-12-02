@@ -5,45 +5,42 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.silentinput.app.TopBarConnectionStatusSubtitle
-import com.silentinput.app.model.AppLanguage
+import com.silentinput.app.TopBarConnectionStatusPill
 import com.silentinput.app.model.ConnectionMode
 import com.silentinput.app.model.PairingQrPayload
 import com.silentinput.app.model.SavedLanHost
 import com.silentinput.app.model.StatusTone
 import com.silentinput.app.network.NetworkClient
 import com.silentinput.app.ui.theme.SilentMotion
-import com.silentinput.app.ui.theme.pressScale
 import com.silentinput.app.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -61,6 +58,7 @@ fun SettingsScreen(
     viewModel: MainViewModel,
     initialTab: Int? = null,
     initialExpandMore: Boolean = false,
+    initialExpandTextTools: Boolean = false,
     onRequestBtPermission: () -> Unit,
     onToggleBluetoothSystem: (Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -97,10 +95,6 @@ fun SettingsScreen(
     val btLatency by viewModel.btLatencyMs.collectAsState()
     val btStatusMsg by viewModel.btStatusMessage.collectAsState()
 
-    val isHapticEnabled by viewModel.isHapticEnabled.collectAsState()
-    val isDarkMode by viewModel.isDarkMode.collectAsState()
-    val appLanguage by viewModel.appLanguage.collectAsState()
-    val snippets by viewModel.snippets.collectAsState()
     val strings = LocalAppStrings.current
     val resolvedLanguage = LocalResolvedLanguage.current
 
@@ -122,7 +116,9 @@ fun SettingsScreen(
     var ipInput by rememberSaveable { mutableStateOf(savedLanIp) }
     var tokenInput by rememberSaveable { mutableStateOf(savedToken) }
     var pinnedCertNonce by remember { mutableIntStateOf(0) }
-    var moreExpanded by rememberSaveable { mutableStateOf(initialExpandMore) }
+    var inputSectionTopPx by remember { mutableIntStateOf(0) }
+    var showTextToolsPage by rememberSaveable { mutableStateOf(initialExpandTextTools) }
+    var openedTextToolsDirectly by rememberSaveable { mutableStateOf(initialExpandTextTools) }
     var showHelpDialog by rememberSaveable { mutableStateOf(false) }
     var showQrScanner by remember { mutableStateOf(false) }
     var cameraPermissionDenied by remember { mutableStateOf(false) }
@@ -136,7 +132,20 @@ fun SettingsScreen(
 
     LaunchedEffect(initialExpandMore) {
         if (initialExpandMore) {
-            moreExpanded = true
+            delay(120)
+            if (inputSectionTopPx > 0) {
+                pageScrollState.animateScrollTo(
+                    value = inputSectionTopPx,
+                    animationSpec = tween(240, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(initialExpandTextTools) {
+        if (initialExpandTextTools) {
+            showTextToolsPage = true
+            openedTextToolsDirectly = true
         }
     }
 
@@ -164,19 +173,45 @@ fun SettingsScreen(
     val pinnedCertFingerprint = remember(ipInput, isLanConnected, pinnedCertNonce) {
         viewModel.getPinnedCertFingerprint(ipInput)
     }
+    val isCurrentConnected = when (ConnectionMode.fromWire(currentMode)) {
+        ConnectionMode.BLUETOOTH -> isBtConnected
+        ConnectionMode.LAN -> isLanConnected && isNetAuthenticated
+        ConnectionMode.USB -> isUsbConnected && isNetAuthenticated
+    }
+
+    if (showHelpDialog) {
+        HelpAndAboutScreen(
+            daemonVersion = daemonVersion,
+            onBack = { showHelpDialog = false }
+        )
+        return
+    }
+
+    if (showTextToolsPage) {
+        TextToolsScreen(
+            viewModel = viewModel,
+            onBack = {
+                if (openedTextToolsDirectly) {
+                    onDismiss()
+                } else {
+                    showTextToolsPage = false
+                }
+            }
+        )
+        return
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = strings.settings,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        TopBarConnectionStatusSubtitle(viewModel = viewModel)
-                    }
+                    Text(
+                        text = strings.settings,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 },
                 navigationIcon = {
                     IconButton(onClick = onDismiss) {
@@ -187,8 +222,20 @@ fun SettingsScreen(
                     }
                 },
                 actions = {
-                    TextButton(onClick = onDismiss) {
-                        Text(strings.done, fontWeight = FontWeight.SemiBold)
+                    Box(modifier = Modifier.padding(end = 12.dp)) {
+                        TopBarConnectionStatusPill(
+                            viewModel = viewModel,
+                            isConnected = isCurrentConnected,
+                            showDisconnectedChevron = false,
+                            onClick = {
+                                coroutineScope.launch {
+                                    pageScrollState.animateScrollTo(
+                                        value = 0,
+                                        animationSpec = tween(220, easing = FastOutSlowInEasing)
+                                    )
+                                }
+                            }
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -202,41 +249,25 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(pageScrollState)
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Card 1: Connection Mode & Host Management
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
-            ) {
-                Column {
-                    TabRow(
-                        selectedTabIndex = selectedTab,
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ) {
-                        Tab(
-                            selected = selectedTab == 0,
-                            onClick = { selectedTab = 0 },
-                            text = { Text(strings.settingsTabUsb) }
-                        )
-                        Tab(
-                            selected = selectedTab == 1,
-                            onClick = { selectedTab = 1 },
-                            text = { Text(strings.settingsTabLan) }
-                        )
-                        Tab(
-                            selected = selectedTab == 2,
-                            onClick = {
-                                selectedTab = 2
-                                onRequestBtPermission()
-                                viewModel.refreshBondedDevices()
-                            },
-                            text = { Text(strings.settingsTabBluetooth) }
-                        )
+            SettingsCardShell {
+                ConnectionModeSegmentedTabs(
+                    selectedTab = selectedTab,
+                    usbLabel = strings.settingsTabUsb,
+                    lanLabel = strings.settingsTabLan,
+                    bluetoothLabel = strings.settingsTabBluetooth,
+                    onSelectTab = { index ->
+                        selectedTab = index
+                        if (index == 2) {
+                            onRequestBtPermission()
+                            viewModel.refreshBondedDevices()
+                        }
                     }
+                )
 
                     Box(
                         modifier = Modifier
@@ -352,99 +383,29 @@ fun SettingsScreen(
                             )
                         }
                     }
-                }
             }
 
-            // Card 2: Collapsible "More Settings" Card inside the unified Settings page
-            val langShort = when (appLanguage) {
-                AppLanguage.SYSTEM -> strings.languageShortSystem
-                AppLanguage.ZH -> strings.languageShortZh
-                AppLanguage.ZH_HANT -> strings.languageShortZhHant
-                AppLanguage.EN -> strings.languageShortEn
-                AppLanguage.PL -> strings.languageShortPl
-            }
-            val arrowRotation by animateFloatAsState(
-                targetValue = if (moreExpanded) 180f else 0f,
-                animationSpec = tween(SilentMotion.DURATION_STATE_MS, easing = FastOutSlowInEasing),
-                label = "moreSettingsArrowRotation"
+            // Card 2: Appearance & Language (always expanded)
+            AppearanceLanguageSection(viewModel = viewModel)
+
+            // Card 3: Input & Touchpad (flattened under out-of-card header)
+            InputTouchpadSection(
+                viewModel = viewModel,
+                modifier = Modifier.onGloballyPositioned { coordinates ->
+                    inputSectionTopPx = coordinates.positionInParent().y.toInt()
+                }
             )
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { moreExpanded = !moreExpanded }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = strings.moreSettingsTitle,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = strings.moreSettingsSummary(!isHapticEnabled, isDarkMode, langShort, snippets.size),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = if (moreExpanded) strings.collapseDesc else strings.expandDesc,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.graphicsLayer { rotationZ = arrowRotation }
-                        )
-                    }
 
-                    AnimatedVisibility(
-                        visible = moreExpanded,
-                        enter = SilentMotion.expandSectionTransition(),
-                        exit = SilentMotion.collapseSectionTransition()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            SectionDivider()
-                            MoreSettingsSectionContent(
-                                viewModel = viewModel,
-                                onOpenHelp = { showHelpDialog = true },
-                                onRequestScrollToBottom = {
-                                    coroutineScope.launch {
-                                        delay(80)
-                                        pageScrollState.animateScrollTo(
-                                            value = pageScrollState.maxValue,
-                                            animationSpec = tween(240, easing = FastOutSlowInEasing)
-                                        )
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-            }
+            // Card 4: Secondary pages (Text Tools & Snippets, Help & About)
+            SettingsFooterNavigationCard(
+                daemonVersion = daemonVersion,
+                onOpenTextTools = {
+                    openedTextToolsDirectly = false
+                    showTextToolsPage = true
+                },
+                onOpenHelp = { showHelpDialog = true }
+            )
         }
-    }
-
-    if (showHelpDialog) {
-        HelpAndAboutDialog(
-            daemonVersion = daemonVersion,
-            onDismiss = { showHelpDialog = false }
-        )
     }
 
     if (showQrScanner) {
@@ -551,51 +512,77 @@ private fun RenameSavedHostDialog(
 }
 
 @Composable
-internal fun MoreSettingsEntryRow(
-    title: String,
-    summary: String,
-    onClick: () -> Unit
+private fun ConnectionModeSegmentedTabs(
+    selectedTab: Int,
+    usbLabel: String,
+    lanLabel: String,
+    bluetoothLabel: String,
+    onSelectTab: (Int) -> Unit
 ) {
-    val strings = LocalAppStrings.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(10.dp)
+    val options = listOf(usbLabel, lanLabel, bluetoothLabel)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .pressScale(interactionSource, pressedScale = 0.98f)
-            .clip(shape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                onClick = onClick
-            ),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+            .padding(start = 14.dp, end = 14.dp, top = 14.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                if (summary.isNotBlank()) {
-                    Text(
-                        text = summary,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            options.forEachIndexed { index, label ->
+                val selected = selectedTab == index
+                val bgColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.surface
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = tween(SilentMotion.DURATION_STATE_MS),
+                    label = "segmentBg"
+                )
+                val textColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = tween(SilentMotion.DURATION_STATE_MS),
+                    label = "segmentText"
+                )
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .clickable { onSelectTab(index) },
+                    shape = CircleShape,
+                    color = bgColor,
+                    shadowElevation = if (selected) 1.dp else 0.dp,
+                    border = if (selected) {
+                        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.20f))
+                    } else {
+                        null
+                    }
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = textColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = strings.expandDesc,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
@@ -606,6 +593,6 @@ internal fun SectionDivider() {
         modifier = Modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
     )
 }

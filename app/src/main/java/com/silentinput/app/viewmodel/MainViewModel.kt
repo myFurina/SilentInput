@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.silentinput.app.bluetooth.BluetoothCompanionClient
 import com.silentinput.app.model.AppLanguage
 import com.silentinput.app.model.AppStrings
+import com.silentinput.app.model.AppThemeMode
 import com.silentinput.app.model.ClipboardPullResult
 import com.silentinput.app.model.ConnectionMode
 import com.silentinput.app.model.ConnectionStatusFormatter
@@ -31,7 +32,6 @@ import com.silentinput.app.model.PreferencesRepository.Companion.KEY_AUTH_TOKEN
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_BT_MANUAL_DISCONNECTED
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_CLEAR_ON_SEND
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_CONNECTION_MODE
-import com.silentinput.app.model.PreferencesRepository.Companion.KEY_DARK_MODE
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_DARK_THEME_PRESET
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_ENTER_ON_SEND
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_FAVORITE_BT_ADDRESSES
@@ -41,14 +41,12 @@ import com.silentinput.app.model.PreferencesRepository.Companion.KEY_LAN_IP
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_LAST_BT_ADDRESS
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_LIGHT_THEME_PRESET
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_LONG_TEXT_DRAFT
-import com.silentinput.app.model.PreferencesRepository.Companion.KEY_NATURAL_SCROLLING
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_NET_MANUAL_DISCONNECTED
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_SEND_TARGET_MODE
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_SERVER_IP
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_TEXT_INLINE_TRACKPAD
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_TEXT_SHOW_SNIPPETS
 import com.silentinput.app.model.PreferencesRepository.Companion.KEY_TLS_ENCRYPTION
-import com.silentinput.app.model.PreferencesRepository.Companion.KEY_USE_NATIVE_TOUCHPAD
 import com.silentinput.app.model.SecureCredentialStore
 import com.silentinput.app.model.SendTargetMode
 import com.silentinput.app.model.TextDraftCoordinator
@@ -154,8 +152,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isHapticEnabled = MutableStateFlow(repo.getBoolean(KEY_HAPTIC_ENABLED, false))
     val isHapticEnabled: StateFlow<Boolean> = _isHapticEnabled.asStateFlow()
 
-    private val _isDarkMode = MutableStateFlow(repo.getBoolean(KEY_DARK_MODE, true))
-    val isDarkMode: StateFlow<Boolean> = _isDarkMode.asStateFlow()
+    private val _themeMode = MutableStateFlow(repo.loadThemeMode())
+    val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
 
     private val _lightThemePreset = MutableStateFlow(
         LightThemePreset.fromPref(repo.prefs.getString(KEY_LIGHT_THEME_PRESET, null))
@@ -172,12 +170,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _showSnippetsInText = MutableStateFlow(repo.getBoolean(KEY_TEXT_SHOW_SNIPPETS, true))
     val showSnippetsInText: StateFlow<Boolean> = _showSnippetsInText.asStateFlow()
-
-    private val _isNaturalScrolling = MutableStateFlow(repo.getBoolean(KEY_NATURAL_SCROLLING, true))
-    val isNaturalScrolling: StateFlow<Boolean> = _isNaturalScrolling.asStateFlow()
-
-    private val _useNativeTouchpad = MutableStateFlow(repo.getBoolean(KEY_USE_NATIVE_TOUCHPAD, true))
-    val useNativeTouchpad: StateFlow<Boolean> = _useNativeTouchpad.asStateFlow()
 
     private val _imeSwitchKey = MutableStateFlow(
         ImeSwitchShortcut.normalize(repo.getString(KEY_IME_SWITCH_SHORTCUT, ImeSwitchShortcut.DEFAULT))
@@ -219,6 +211,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isLeftMouseHeld = MutableStateFlow(false)
     val isLeftMouseHeld: StateFlow<Boolean> = _isLeftMouseHeld.asStateFlow()
+
+    private val _heldModifierKeys = MutableStateFlow<Set<String>>(emptySet())
+    val heldModifierKeys: StateFlow<Set<String>> = _heldModifierKeys.asStateFlow()
 
     private val _pcClipboardDialog = MutableStateFlow<PcClipboardDialogState?>(null)
     val pcClipboardDialog: StateFlow<PcClipboardDialogState?> = _pcClipboardDialog.asStateFlow()
@@ -307,12 +302,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    val isNativeTouchpadActive: StateFlow<Boolean> = combine(
-        useNativeTouchpad,
-        supportsNativeTouchpad
-    ) { useNative, supported ->
-        useNative && supported
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val isNativeTouchpadActive: StateFlow<Boolean> = supportsNativeTouchpad
 
     val nativeTouchpadMaxCoord: StateFlow<Int> = combine(
         connectionMode,
@@ -397,6 +387,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isAnyConnected.collectLatest { connected ->
                 if (!connected && _isLeftMouseHeld.value) {
                     _isLeftMouseHeld.value = false
+                }
+                if (!connected && _heldModifierKeys.value.isNotEmpty()) {
+                    _heldModifierKeys.value = emptySet()
                 }
                 if (!connected && _pcClipboardDialog.value?.isLoading == true) {
                     clipboardPullTimeoutJob?.cancel()
@@ -786,6 +779,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setModifierKeyHold(key: String, pressed: Boolean) {
+        if (pressed && !isAnyConnected.value) return
+        val current = _heldModifierKeys.value
+        val updated = if (pressed) current + key else current - key
+        if (updated == current) return
+        _heldModifierKeys.value = updated
+        if (isAnyConnected.value) {
+            sendKey(key, if (pressed) "down" else "up")
+        }
+    }
+
+    fun releaseAllHeldModifiers() {
+        val held = _heldModifierKeys.value
+        if (held.isEmpty()) return
+        _heldModifierKeys.value = emptySet()
+        if (isAnyConnected.value) {
+            held.forEach { key -> sendKey(key, "up") }
+        }
+    }
+
     fun sendMouseAction(action: String) {
         activeTransport()?.sendMouse(0f, 0f, action)
     }
@@ -945,10 +958,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repo.putBoolean(KEY_HAPTIC_ENABLED, enabled)
     }
 
-    fun toggleDarkMode() {
-        val next = !_isDarkMode.value
-        _isDarkMode.value = next
-        repo.putBoolean(KEY_DARK_MODE, next)
+    fun setThemeMode(mode: AppThemeMode) {
+        if (_themeMode.value == mode) return
+        _themeMode.value = mode
+        repo.saveThemeMode(mode)
     }
 
     fun setLightThemePreset(preset: LightThemePreset) {
@@ -971,16 +984,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setShowSnippetsInText(enabled: Boolean) {
         _showSnippetsInText.value = enabled
         repo.putBoolean(KEY_TEXT_SHOW_SNIPPETS, enabled)
-    }
-
-    fun setNaturalScrolling(enabled: Boolean) {
-        _isNaturalScrolling.value = enabled
-        repo.putBoolean(KEY_NATURAL_SCROLLING, enabled)
-    }
-
-    fun setUseNativeTouchpad(enabled: Boolean) {
-        _useNativeTouchpad.value = enabled
-        repo.putBoolean(KEY_USE_NATIVE_TOUCHPAD, enabled)
     }
 
     fun setImeSwitchKey(rawShortcut: String) {

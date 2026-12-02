@@ -10,7 +10,7 @@ use silentinput_core::i18n::{Locale, ALL_LOCALES};
 
 use crate::helpers::parse_ip_list;
 use crate::i18n::{
-    dark_theme_preset_options, find_option, language_options,
+    acl_mode_options, dark_theme_preset_options, expire_options, find_option, language_options,
     light_theme_preset_options, theme_options,
 };
 use crate::messages;
@@ -58,6 +58,7 @@ fn acl_debounce_flushes_on_matching_seq_and_blocks_stale_probe() {
         host_ips: vec!["192.168.1.10".to_string()],
         active_clients: vec![],
         blocked_ips: vec![],
+        blocked_bt_devices: vec![],
     };
     let _ = state.update(Message::ProbeCompleted(Box::new(stale_probe)));
     assert_eq!(state.whitelist_input, "127.0.0.1, 100.64.0.0/10");
@@ -80,6 +81,7 @@ fn acl_debounce_flushes_on_matching_seq_and_blocks_stale_probe() {
         host_ips: vec![],
         active_clients: vec![],
         blocked_ips: vec![],
+        blocked_bt_devices: vec![],
     };
     // Simulate action finish, then late arrival of pre-toggle probe
     state.service_action_count = 0;
@@ -299,6 +301,7 @@ fn focus_transitions_and_queued_full_probe_preserve_guards() {
         host_ips: vec!["10.0.0.2".to_string()],
         active_clients: vec![],
         blocked_ips: vec![],
+        blocked_bt_devices: vec![],
     };
     let _ = state.update(Message::ProbeCompleted(Box::new(partial_snap)));
     assert!(state.autostart);
@@ -406,13 +409,12 @@ fn help_modal_and_reset_config_confirm() {
 }
 
 #[test]
-fn settings_navigation_advanced_toggle_and_acl_flush_on_back() {
+fn settings_navigation_advanced_subpage_and_acl_flush_on_back() {
     let paths = tmp_paths("nav_settings");
     save_config_at(&paths, &SilentInputConfig::default()).unwrap();
 
     let (mut state, _) = ControlCenterState::new_with_paths(paths.clone());
     assert_eq!(state.page, ActivePage::Home);
-    assert!(!state.advanced_expanded);
     assert!(!state.show_key);
 
     let _ = state.update(Message::ToggleShowKey);
@@ -423,18 +425,18 @@ fn settings_navigation_advanced_toggle_and_acl_flush_on_back() {
     let _ = state.update(Message::OpenSettings);
     assert_eq!(state.page, ActivePage::Settings);
 
-    let _ = state.update(Message::ToggleAdvancedSettings);
-    assert!(state.advanced_expanded);
-    let _ = state.update(Message::ToggleAdvancedSettings);
-    assert!(!state.advanced_expanded);
-
-    // Editing ACL and returning Home flushes pending ACL save immediately
+    // Editing ACL then entering AdvancedSettings flushes pending ACL immediately
     let _ = state.update(Message::WhitelistChanged("192.168.50.*".to_string()));
     assert!(state.pending_acl_save);
-    let _ = state.update(Message::OpenHome);
-    assert_eq!(state.page, ActivePage::Home);
+    let _ = state.update(Message::OpenAdvancedSettings);
+    assert_eq!(state.page, ActivePage::AdvancedSettings);
     assert!(!state.pending_acl_save);
     assert_eq!(load_config_at(&paths).whitelist, vec!["192.168.50.*"]);
+
+    let _ = state.update(Message::OpenSettings);
+    assert_eq!(state.page, ActivePage::Settings);
+    let _ = state.update(Message::OpenHome);
+    assert_eq!(state.page, ActivePage::Home);
 
     let _ = fs::remove_dir_all(&paths.config_dir);
 }
@@ -626,11 +628,13 @@ fn active_clients_probe_and_allow_clipboard_read_persist() {
             connected_at: 10.0,
         }],
         blocked_ips: vec!["192.168.1.88".to_string()],
+        blocked_bt_devices: vec!["AA:BB:CC:11:22:33".to_string()],
     };
     let _ = state.update(Message::ProbeCompleted(Box::new(snap)));
     assert_eq!(state.active_clients.len(), 1);
     assert_eq!(state.active_clients[0].id, 5);
     assert_eq!(state.blocked_ips, vec!["192.168.1.88"]);
+    assert_eq!(state.blocked_bt_devices, vec!["AA:BB:CC:11:22:33"]);
 
     // Disconnect confirmation modal + rotate key updates token cleanly
     let client_info = state.active_clients[0].clone();
@@ -654,10 +658,12 @@ fn active_clients_probe_and_allow_clipboard_read_persist() {
         host_ips: vec![],
         active_clients: vec![],
         blocked_ips: vec![],
+        blocked_bt_devices: vec![],
     };
     let _ = state.update(Message::ProbeCompleted(Box::new(stopped_snap)));
     assert!(state.active_clients.is_empty());
     assert!(state.blocked_ips.is_empty());
+    assert!(state.blocked_bt_devices.is_empty());
 
     let _ = fs::remove_dir_all(&paths.config_dir);
 }
@@ -707,6 +713,74 @@ fn toggle_udp_mouse_persists_setting() {
     let _ = state.update(Message::ToggleUdpMouse(true));
     assert!(state.config.enable_udp_mouse);
     assert!(load_config_at(&paths).enable_udp_mouse);
+
+    let _ = fs::remove_dir_all(&paths.config_dir);
+}
+
+#[test]
+fn expire_options_follow_chronological_order() {
+    let opts = expire_options(Locale::ZhHans);
+    let keys: Vec<&str> = opts.iter().map(|o| o.key).collect();
+    assert_eq!(keys, vec!["1h", "24h", "7d", "never"]);
+}
+
+#[test]
+fn bluetooth_permanent_blocklist_is_isolated_from_ip_acl() {
+    let paths = tmp_paths("bt_perm_block");
+    let cfg = SilentInputConfig {
+        access_control_mode: "whitelist".to_string(),
+        whitelist: vec!["127.0.0.1".to_string(), "100.64.0.0/10".to_string()],
+        ..SilentInputConfig::default()
+    };
+    save_config_at(&paths, &cfg).unwrap();
+
+    let (mut state, _) = ControlCenterState::new_with_paths(paths.clone());
+    state.blocked_bt_devices = vec!["AA:BB:CC:11:22:33".to_string()];
+
+    // Invalid MAC rejected
+    let _ = state.update(Message::PromoteBlockedBtToPermanent("not-a-mac".to_string()));
+    assert!(state.config.blocked_bluetooth_devices.is_empty());
+
+    // Promoting valid BT MAC saves separately from IP whitelist & blacklist
+    let _ = state.update(Message::PromoteBlockedBtToPermanent(
+        "aa-bb-cc-11-22-33".to_string(),
+    ));
+    assert_eq!(
+        state.config.blocked_bluetooth_devices,
+        vec!["AA:BB:CC:11:22:33"]
+    );
+    assert!(state.blocked_bt_devices.is_empty());
+    assert!(state.config.blacklist.is_empty());
+    assert_eq!(
+        state.config.whitelist,
+        vec!["127.0.0.1", "100.64.0.0/10"]
+    );
+
+    // Switching IP ACL mode does not affect BT blocklist
+    let bl_opt = find_option(&acl_mode_options(state.locale), "blacklist").unwrap();
+    let _ = state.update(Message::AclModeSelected(bl_opt));
+    let wl_opt = find_option(&acl_mode_options(state.locale), "whitelist").unwrap();
+    let _ = state.update(Message::AclModeSelected(wl_opt));
+    assert_eq!(
+        load_config_at(&paths).blocked_bluetooth_devices,
+        vec!["AA:BB:CC:11:22:33"]
+    );
+
+    // Removing single entry and clearing all persist cleanly
+    let _ = state.update(Message::PromoteBlockedBtToPermanent(
+        "11:22:33:44:55:66".to_string(),
+    ));
+    assert_eq!(state.config.blocked_bluetooth_devices.len(), 2);
+    let _ = state.update(Message::RemovePermanentBlockedBtDevice(
+        "aa:bb:cc:11:22:33".to_string(),
+    ));
+    assert_eq!(
+        state.config.blocked_bluetooth_devices,
+        vec!["11:22:33:44:55:66"]
+    );
+    let _ = state.update(Message::ClearPermanentBlockedBtDevices);
+    assert!(state.config.blocked_bluetooth_devices.is_empty());
+    assert!(load_config_at(&paths).blocked_bluetooth_devices.is_empty());
 
     let _ = fs::remove_dir_all(&paths.config_dir);
 }

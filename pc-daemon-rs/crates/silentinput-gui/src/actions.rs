@@ -7,15 +7,17 @@ use iced::widget::{
 };
 use iced::{window, Font, Task};
 use silentinput_core::acl::{
-    add_permanent_blacklist_ip, normalize_ip_str,
+    add_permanent_blacklist_ip, add_permanent_blocked_bluetooth_device, normalize_bluetooth_mac,
+    normalize_ip_str, remove_permanent_blocked_bluetooth_device,
 };
 use silentinput_core::config::{
     generate_pairing_token, load_config_at, regenerate_token_at,
     save_config_at, unix_timestamp_secs, SilentInputConfig,
 };
 use silentinput_core::control::{
-    block_ip_at, disconnect_all_clients_at, disconnect_client_at,
-    query_daemon_state_at, unblock_all_ips_at, unblock_ip_at,
+    block_bt_device_at, block_ip_at, disconnect_all_clients_at, disconnect_client_at,
+    query_daemon_state_at, unblock_all_bt_devices_at, unblock_all_ips_at, unblock_bt_device_at,
+    unblock_ip_at,
 };
 use silentinput_core::i18n::resolve_locale;
 use silentinput_core::logs::read_log_tail_at;
@@ -52,7 +54,6 @@ impl ControlCenterState {
             window_focused: true,
             mono_font,
             page: ActivePage::Home,
-            advanced_expanded: false,
             show_key: false,
             running: false,
             pid: 0,
@@ -61,6 +62,7 @@ impl ControlCenterState {
             host_ips: Vec::new(),
             active_clients: Vec::new(),
             blocked_ips: Vec::new(),
+            blocked_bt_devices: Vec::new(),
             whitelist_input,
             blacklist_input,
             config_generation: 0,
@@ -162,6 +164,7 @@ impl ControlCenterState {
                         host_ips,
                         active_clients: daemon_state.clients,
                         blocked_ips: daemon_state.blocked_ips,
+                        blocked_bt_devices: daemon_state.blocked_bt_devices,
                     }
                 })
                 .await
@@ -221,8 +224,9 @@ impl ControlCenterState {
                 self.page = ActivePage::Settings;
                 Task::none()
             }
-            Message::ToggleAdvancedSettings => {
-                self.advanced_expanded = !self.advanced_expanded;
+            Message::OpenAdvancedSettings => {
+                self.flush_acl_if_pending();
+                self.page = ActivePage::AdvancedSettings;
                 Task::none()
             }
             Message::ProbeCompleted(snap) => {
@@ -241,9 +245,11 @@ impl ControlCenterState {
                     if snap.running {
                         self.active_clients = snap.active_clients;
                         self.blocked_ips = snap.blocked_ips;
+                        self.blocked_bt_devices = snap.blocked_bt_devices;
                     } else {
                         self.active_clients.clear();
                         self.blocked_ips.clear();
+                        self.blocked_bt_devices.clear();
                     }
                 }
                 if let Some(autostart) = snap.autostart {
@@ -434,6 +440,36 @@ impl ControlCenterState {
                     }),
                 ])
             }
+            Message::ConfirmDisconnectAndBlockBt { id, mac } => {
+                self.modal = None;
+                let paths = self.paths.clone();
+                let locale = self.locale;
+                let norm = normalize_bluetooth_mac(&mac);
+                let res = block_bt_device_at(&paths, &norm);
+                self.active_clients.retain(|c| {
+                    c.id != id
+                        && !(c.transport == "bluetooth"
+                            && normalize_bluetooth_mac(&c.peer) == norm)
+                });
+                let toast = match res {
+                    Ok(_) => {
+                        if !self.blocked_bt_devices.contains(&norm) {
+                            self.blocked_bt_devices.push(norm.clone());
+                            self.blocked_bt_devices.sort();
+                        }
+                        self.show_toast(
+                            messages::TOAST_DISCONNECTED_BLOCKED_BT.fmt1(locale, &norm),
+                        )
+                    }
+                    Err(err) => self.show_toast(err),
+                };
+                Task::batch([
+                    toast,
+                    self.request_probe(ProbeOptions {
+                        include_autostart: false,
+                    }),
+                ])
+            }
             Message::ConfirmDisconnectAndRotateKey(id) => {
                 self.modal = None;
                 self.config_generation += 1;
@@ -472,6 +508,31 @@ impl ControlCenterState {
                     }),
                 ])
             }
+            Message::PromoteBlockedBtToPermanent(mac) => {
+                let norm = normalize_bluetooth_mac(&mac);
+                let toast = match add_permanent_blocked_bluetooth_device(
+                    &mut self.config.blocked_bluetooth_devices,
+                    &norm,
+                ) {
+                    Ok(_) => {
+                        self.config_generation += 1;
+                        let _ = save_config_at(&self.paths, &self.config);
+                        let _ = unblock_bt_device_at(&self.paths, &norm);
+                        self.blocked_bt_devices
+                            .retain(|x| normalize_bluetooth_mac(x) != norm);
+                        self.show_toast(
+                            messages::TOAST_ADDED_PERMANENT_BT_BLOCKLIST.fmt1(self.locale, &norm),
+                        )
+                    }
+                    Err(err) => self.show_toast(err),
+                };
+                Task::batch([
+                    toast,
+                    self.request_probe(ProbeOptions {
+                        include_autostart: false,
+                    }),
+                ])
+            }
             Message::ClearBlacklist => {
                 self.pending_acl_save = false;
                 self.config_generation += 1;
@@ -479,6 +540,25 @@ impl ControlCenterState {
                 self.config.blacklist.clear();
                 let _ = save_config_at(&self.paths, &self.config);
                 self.show_toast(messages::TOAST_CLEARED_BLACKLIST.get(self.locale))
+            }
+            Message::RemovePermanentBlockedBtDevice(mac) => {
+                let norm = normalize_bluetooth_mac(&mac);
+                if remove_permanent_blocked_bluetooth_device(
+                    &mut self.config.blocked_bluetooth_devices,
+                    &norm,
+                ) {
+                    self.config_generation += 1;
+                    let _ = save_config_at(&self.paths, &self.config);
+                }
+                self.show_toast(
+                    messages::TOAST_REMOVED_PERMANENT_BT_BLOCKLIST.fmt1(self.locale, &norm),
+                )
+            }
+            Message::ClearPermanentBlockedBtDevices => {
+                self.config_generation += 1;
+                self.config.blocked_bluetooth_devices.clear();
+                let _ = save_config_at(&self.paths, &self.config);
+                self.show_toast(messages::TOAST_CLEARED_BT_BLOCKLIST.get(self.locale))
             }
             Message::UnblockIp(ip) => {
                 let paths = self.paths.clone();
@@ -493,11 +573,28 @@ impl ControlCenterState {
                     }),
                 ])
             }
-            Message::UnblockAllIps => {
+            Message::UnblockBtDevice(mac) => {
+                let paths = self.paths.clone();
+                let locale = self.locale;
+                let norm = normalize_bluetooth_mac(&mac);
+                let _ = unblock_bt_device_at(&paths, &norm);
+                self.blocked_bt_devices
+                    .retain(|x| normalize_bluetooth_mac(x) != norm);
+                let toast = self.show_toast(messages::TOAST_UNBLOCKED_BT.fmt1(locale, &norm));
+                Task::batch([
+                    toast,
+                    self.request_probe(ProbeOptions {
+                        include_autostart: false,
+                    }),
+                ])
+            }
+            Message::UnblockAllBlocked => {
                 let paths = self.paths.clone();
                 let locale = self.locale;
                 let _ = unblock_all_ips_at(&paths);
+                let _ = unblock_all_bt_devices_at(&paths);
                 self.blocked_ips.clear();
+                self.blocked_bt_devices.clear();
                 let toast = self.show_toast(messages::TOAST_UNBLOCKED_ALL.get(locale));
                 Task::batch([
                     toast,
@@ -551,6 +648,14 @@ impl ControlCenterState {
             Message::CopyIp(ip) => {
                 let msg = messages::TOAST_IP_COPIED.fmt1(self.locale, &ip);
                 Task::batch([iced::clipboard::write(ip), self.show_toast(msg)])
+            }
+            Message::OpenExternalUrl(url) => {
+                if Command::new("xdg-open").arg(url).spawn().is_err() {
+                    let msg = messages::TOAST_URL_COPIED.fmt1(self.locale, &url);
+                    Task::batch([iced::clipboard::write(url.to_string()), self.show_toast(msg)])
+                } else {
+                    Task::none()
+                }
             }
             Message::AclModeSelected(opt) => {
                 let was_localhost = self.config.access_control_mode == "localhost_only";

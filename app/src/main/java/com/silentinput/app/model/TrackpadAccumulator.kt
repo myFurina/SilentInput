@@ -109,7 +109,6 @@ class ScrollFlingEngine {
         dtMs: Float,
         density: Float,
         sensitivity: Float,
-        naturalScrolling: Boolean,
         hiResScroll: Boolean,
         accumulator: TrackpadAccumulator,
         friction: Float = 1.0f
@@ -124,14 +123,12 @@ class ScrollFlingEngine {
             accumulator.addHiResScrollDelta(
                 avgDy = avgDy,
                 density = safeDensity,
-                sensitivity = sensitivity,
-                naturalScrolling = naturalScrolling
+                sensitivity = sensitivity
             )
         } else {
             accumulator.addScrollDelta(
                 avgDy = avgDy,
                 sensitivity = sensitivity,
-                naturalScrolling = naturalScrolling,
                 density = safeDensity
             )
         }
@@ -139,14 +136,12 @@ class ScrollFlingEngine {
             accumulator.addHiResHScrollDelta(
                 avgDx = avgDx,
                 density = safeDensity,
-                sensitivity = sensitivity,
-                naturalScrolling = naturalScrolling
+                sensitivity = sensitivity
             )
         } else {
             accumulator.addHScrollDelta(
                 avgDx = avgDx,
                 sensitivity = sensitivity,
-                naturalScrolling = naturalScrolling,
                 density = safeDensity
             )
         }
@@ -321,15 +316,13 @@ class TrackpadAccumulator {
         avgDy: Float,
         sensitivity: Float,
         stepDivisor: Float = 28f,
-        naturalScrolling: Boolean = true,
         density: Float = REF_DENSITY
     ): Int {
         if (!avgDy.isFinite() || !sensitivity.isFinite() || !stepDivisor.isFinite() || !density.isFinite() || stepDivisor == 0f) {
             return 0
         }
-        val directionSign = if (naturalScrolling) 1f else -1f
         val dpiScale = REF_DENSITY / density.coerceAtLeast(1f)
-        accWheel += (directionSign * avgDy * dpiScale * sensitivity) / stepDivisor
+        accWheel += (avgDy * dpiScale * sensitivity) / stepDivisor
         val intWheel = accWheel.toInt()
         if (intWheel != 0) {
             accWheel -= intWheel
@@ -340,17 +333,15 @@ class TrackpadAccumulator {
     fun addHiResScrollDelta(
         avgDy: Float,
         density: Float,
-        sensitivity: Float,
-        naturalScrolling: Boolean = true
+        sensitivity: Float
     ): Int {
         if (!avgDy.isFinite() || !density.isFinite() || !sensitivity.isFinite()) {
             return 0
         }
         val safeDensity = density.coerceAtLeast(1f)
-        val directionSign = if (naturalScrolling) 1f else -1f
         val dpDy = avgDy / safeDensity
         // 10dp swipe = 120 REL_WHEEL_HI_RES units (= 1 standard detent), emitted smoothly per-pixel
-        accWheelHiRes += directionSign * dpDy * sensitivity * HI_RES_UNITS_PER_DP
+        accWheelHiRes += dpDy * sensitivity * HI_RES_UNITS_PER_DP
         val intHiRes = accWheelHiRes.toInt()
         if (intHiRes != 0) {
             accWheelHiRes -= intHiRes
@@ -362,16 +353,14 @@ class TrackpadAccumulator {
         avgDx: Float,
         sensitivity: Float,
         stepDivisor: Float = 28f,
-        naturalScrolling: Boolean = true,
         density: Float = REF_DENSITY
     ): Int {
         if (!avgDx.isFinite() || !sensitivity.isFinite() || !stepDivisor.isFinite() || !density.isFinite() || stepDivisor == 0f) {
             return 0
         }
         // Linux REL_HWHEEL > 0 scrolls right; natural right swipe moves content right (viewport left => negative)
-        val directionSign = if (naturalScrolling) -1f else 1f
         val dpiScale = REF_DENSITY / density.coerceAtLeast(1f)
-        accHWheel += (directionSign * avgDx * dpiScale * sensitivity) / stepDivisor
+        accHWheel += (-avgDx * dpiScale * sensitivity) / stepDivisor
         val intHWheel = accHWheel.toInt()
         if (intHWheel != 0) {
             accHWheel -= intHWheel
@@ -382,16 +371,14 @@ class TrackpadAccumulator {
     fun addHiResHScrollDelta(
         avgDx: Float,
         density: Float,
-        sensitivity: Float,
-        naturalScrolling: Boolean = true
+        sensitivity: Float
     ): Int {
         if (!avgDx.isFinite() || !density.isFinite() || !sensitivity.isFinite()) {
             return 0
         }
         val safeDensity = density.coerceAtLeast(1f)
-        val directionSign = if (naturalScrolling) -1f else 1f
         val dpDx = avgDx / safeDensity
-        accHWheelHiRes += directionSign * dpDx * sensitivity * HI_RES_UNITS_PER_DP
+        accHWheelHiRes += -dpDx * sensitivity * HI_RES_UNITS_PER_DP
         val intHiRes = accHWheelHiRes.toInt()
         if (intHiRes != 0) {
             accHWheelHiRes -= intHiRes
@@ -626,7 +613,6 @@ class TrackpadGestureProcessor(
         sampleTimeMs: Long,
         density: Float,
         sensitivity: Float,
-        naturalScrolling: Boolean,
         hiResScroll: Boolean = false,
         scrollSensitivityOverride: Float? = null,
         pointerAccel: Float = TrackpadAccumulator.DEFAULT_ACCEL_STRENGTH,
@@ -773,14 +759,12 @@ class TrackpadGestureProcessor(
                 accumulator.addHiResScrollDelta(
                     avgDy = emitDy,
                     density = safeDensity,
-                    sensitivity = scrollSens,
-                    naturalScrolling = naturalScrolling
+                    sensitivity = scrollSens
                 )
             } else {
                 accumulator.addScrollDelta(
                     avgDy = emitDy,
                     sensitivity = scrollSens,
-                    naturalScrolling = naturalScrolling,
                     density = safeDensity
                 )
             }
@@ -788,14 +772,12 @@ class TrackpadGestureProcessor(
                 accumulator.addHiResHScrollDelta(
                     avgDx = emitDx,
                     density = safeDensity,
-                    sensitivity = scrollSens,
-                    naturalScrolling = naturalScrolling
+                    sensitivity = scrollSens
                 )
             } else {
                 accumulator.addHScrollDelta(
                     avgDx = emitDx,
                     sensitivity = scrollSens,
-                    naturalScrolling = naturalScrolling,
                     density = safeDensity
                 )
             }

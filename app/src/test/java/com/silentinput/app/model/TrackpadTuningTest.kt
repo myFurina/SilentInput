@@ -418,12 +418,12 @@ class TrackpadTuningTest {
 
         var highSteps = 0
         while (highFriction.isActive && highSteps < 300) {
-            highFriction.step(16f, 3f, 1f, true, true, accHigh, friction = 2.0f)
+            highFriction.step(16f, 3f, 1f, true, accHigh, friction = 2.0f)
             highSteps++
         }
         var lowSteps = 0
         while (lowFriction.isActive && lowSteps < 600) {
-            lowFriction.step(16f, 3f, 1f, true, true, accLow, friction = 0.3f)
+            lowFriction.step(16f, 3f, 1f, true, accLow, friction = 0.3f)
             lowSteps++
         }
         assertTrue("Expected high friction ($highSteps steps) to stop much earlier than low friction ($lowSteps steps)", highSteps * 3 < lowSteps)
@@ -451,7 +451,6 @@ class TrackpadTuningTest {
             sampleTimeMs = 1016L,
             density = 3.0f,
             sensitivity = 1.0f,
-            naturalScrolling = true,
             hiResScroll = true,
             tuning = unlockedCfg
         )
@@ -469,7 +468,6 @@ class TrackpadTuningTest {
             sampleTimeMs = 2020L,
             density = 3.0f,
             sensitivity = 1.0f,
-            naturalScrolling = true,
             tuning = unlockedCfg
         )
         assertFalse(tapProc.isDragging)

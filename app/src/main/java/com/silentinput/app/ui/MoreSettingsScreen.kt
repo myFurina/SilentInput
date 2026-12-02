@@ -1,5 +1,6 @@
 package com.silentinput.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -11,13 +12,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,11 +35,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.silentinput.app.model.AppLanguage
+import com.silentinput.app.model.AppThemeMode
 import com.silentinput.app.model.DarkThemePreset
 import com.silentinput.app.model.ImeSwitchShortcut
 import com.silentinput.app.model.LightThemePreset
@@ -39,130 +51,417 @@ import com.silentinput.app.ui.theme.darkPaletteFor
 import com.silentinput.app.ui.theme.lightPaletteFor
 import com.silentinput.app.ui.theme.pressScale
 import com.silentinput.app.viewmodel.MainViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
-internal fun MoreSettingsSectionContent(
-    viewModel: MainViewModel,
-    onOpenHelp: () -> Unit,
-    onRequestScrollToBottom: () -> Unit = {}
+internal fun SettingsSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier
 ) {
-    val isHapticEnabled by viewModel.isHapticEnabled.collectAsState()
-    val isDarkMode by viewModel.isDarkMode.collectAsState()
+    Text(
+        text = title,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.padding(start = 4.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+internal fun SettingsCardShell(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)),
+        content = { Column(modifier = Modifier.fillMaxWidth(), content = content) }
+    )
+}
+
+@Composable
+internal fun AppearanceLanguageSection(viewModel: MainViewModel) {
+    val themeMode by viewModel.themeMode.collectAsState()
+    val isEffectiveDark = themeMode.resolveDark(isSystemInDarkTheme())
     val lightThemePreset by viewModel.lightThemePreset.collectAsState()
     val darkThemePreset by viewModel.darkThemePreset.collectAsState()
     val appLanguage by viewModel.appLanguage.collectAsState()
-    val showInlineTrackpadInText by viewModel.showInlineTrackpadInText.collectAsState()
-    val showSnippetsInText by viewModel.showSnippetsInText.collectAsState()
-    val useNativeTouchpad by viewModel.useNativeTouchpad.collectAsState()
-    val isNaturalScrolling by viewModel.isNaturalScrolling.collectAsState()
-    val imeSwitchKey by viewModel.imeSwitchKey.collectAsState()
-    val snippets by viewModel.snippets.collectAsState()
-    val quickEditKeys by viewModel.quickEditKeys.collectAsState()
     val strings = LocalAppStrings.current
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        LanguageSettingRow(
-            selectedLanguage = appLanguage,
-            onSelectLanguage = { viewModel.setAppLanguage(it) }
-        )
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionHeader(title = strings.settingsSectionAppearance)
+        SettingsCardShell {
+            LanguageSettingRow(
+                selectedLanguage = appLanguage,
+                onSelectLanguage = { viewModel.setAppLanguage(it) }
+            )
 
+            SectionDivider()
+
+            ThemeModeSettingRow(
+                selectedMode = themeMode,
+                onSelectMode = { viewModel.setThemeMode(it) }
+            )
+
+            SectionDivider()
+
+            ThemePalettePickerRow(
+                isDarkMode = isEffectiveDark,
+                lightPreset = lightThemePreset,
+                darkPreset = darkThemePreset,
+                onSelectLightPreset = { viewModel.setLightThemePreset(it) },
+                onSelectDarkPreset = { viewModel.setDarkThemePreset(it) }
+            )
+        }
+    }
+}
+
+@Composable
+internal fun InputTouchpadSection(
+    viewModel: MainViewModel,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    Column(modifier = modifier.fillMaxWidth()) {
+        SettingsSectionHeader(title = strings.settingsSectionInput)
+        SettingsCardShell {
+            InputTouchpadSectionContent(viewModel = viewModel)
+        }
+    }
+}
+
+@Composable
+internal fun InputTouchpadSectionContent(viewModel: MainViewModel) {
+    val isHapticEnabled by viewModel.isHapticEnabled.collectAsState()
+    val showInlineTrackpadInText by viewModel.showInlineTrackpadInText.collectAsState()
+    val imeSwitchKey by viewModel.imeSwitchKey.collectAsState()
+    val strings = LocalAppStrings.current
+
+    ToggleSettingRow(
+        title = strings.hapticFeedbackTitle,
+        subtitle = "",
+        checked = isHapticEnabled,
+        onCheckedChange = { viewModel.setHapticEnabled(it) }
+    )
+
+    SectionDivider()
+
+    ToggleSettingRow(
+        title = strings.inlineTrackpadTitle,
+        subtitle = strings.inlineTrackpadSubtitle,
+        checked = showInlineTrackpadInText,
+        onCheckedChange = { viewModel.setShowInlineTrackpadInText(it) }
+    )
+
+    SectionDivider()
+
+    ImeSwitchSettingRow(
+        selectedShortcut = imeSwitchKey,
+        onSelectShortcut = { viewModel.setImeSwitchKey(it) }
+    )
+}
+
+@Composable
+internal fun TextToolsSectionContent(
+    viewModel: MainViewModel,
+    onRequestScrollToBottom: () -> Unit = {}
+) {
+    val showSnippetsInText by viewModel.showSnippetsInText.collectAsState()
+    val snippets by viewModel.snippets.collectAsState()
+    val quickEditKeys by viewModel.quickEditKeys.collectAsState()
+
+    CustomSnippetsSection(
+        showSnippets = showSnippetsInText,
+        onToggleShowSnippets = { viewModel.setShowSnippetsInText(it) },
+        snippets = snippets,
+        onAddSnippet = {
+            viewModel.addSnippet(it)
+            onRequestScrollToBottom()
+        },
+        onDeleteSnippet = { viewModel.deleteSnippet(it) }
+    )
+
+    SectionDivider()
+
+    QuickEditKeysSection(
+        selectedKeys = quickEditKeys,
+        onToggleKey = { viewModel.toggleQuickEditKey(it) },
+        onResetDefaults = { viewModel.resetQuickEditKeysToDefault() }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TextToolsScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+    val strings = LocalAppStrings.current
+    val scrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = strings.settingsSectionTextTools,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = strings.collapseDesc
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(scrollState)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            SettingsCardShell {
+                TextToolsSectionContent(
+                    viewModel = viewModel,
+                    onRequestScrollToBottom = {
+                        coroutineScope.launch {
+                            delay(80)
+                            scrollState.animateScrollTo(
+                                value = scrollState.maxValue,
+                                animationSpec = tween(240, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsFooterNavigationCard(
+    daemonVersion: String?,
+    onOpenTextTools: () -> Unit,
+    onOpenHelp: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    val versionName = remember(context) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "1.0"
+    }
+    val versionSummary = remember(versionName, daemonVersion) {
+        buildString {
+            append("v")
+            append(versionName)
+            if (!daemonVersion.isNullOrBlank()) {
+                append(" · PC v")
+                append(daemonVersion)
+            }
+        }
+    }
+    SettingsCardShell {
+        SettingsNavigationRow(
+            title = strings.settingsSectionTextTools,
+            trailingText = null,
+            onClick = onOpenTextTools
+        )
         SectionDivider()
-
-        ToggleSettingRow(
-            title = strings.silentModeTitle,
-            subtitle = strings.silentModeSubtitle,
-            checked = !isHapticEnabled,
-            onCheckedChange = { viewModel.setHapticEnabled(!it) }
-        )
-
-        SectionDivider()
-
-        ToggleSettingRow(
-            title = strings.darkModeTitle,
-            subtitle = strings.darkModeSubtitle,
-            checked = isDarkMode,
-            onCheckedChange = { viewModel.toggleDarkMode() }
-        )
-
-        ThemePalettePickerRow(
-            isDarkMode = isDarkMode,
-            lightPreset = lightThemePreset,
-            darkPreset = darkThemePreset,
-            onSelectLightPreset = { viewModel.setLightThemePreset(it) },
-            onSelectDarkPreset = { viewModel.setDarkThemePreset(it) }
-        )
-
-        SectionDivider()
-
-        ToggleSettingRow(
-            title = strings.inlineTrackpadTitle,
-            subtitle = strings.inlineTrackpadSubtitle,
-            checked = showInlineTrackpadInText,
-            onCheckedChange = { viewModel.setShowInlineTrackpadInText(it) }
-        )
-
-        SectionDivider()
-
-        ToggleSettingRow(
-            title = strings.nativeTouchpadTitle,
-            subtitle = strings.nativeTouchpadSubtitle,
-            checked = useNativeTouchpad,
-            onCheckedChange = { viewModel.setUseNativeTouchpad(it) }
-        )
-
-        SectionDivider()
-
-        ToggleSettingRow(
-            title = strings.naturalScrollingTitle,
-            subtitle = strings.naturalScrollingSubtitle,
-            checked = isNaturalScrolling,
-            onCheckedChange = { viewModel.setNaturalScrolling(it) }
-        )
-
-        SectionDivider()
-
-        ImeSwitchSettingRow(
-            selectedShortcut = imeSwitchKey,
-            onSelectShortcut = { viewModel.setImeSwitchKey(it) }
-        )
-
-        SectionDivider()
-
-        ToggleSettingRow(
-            title = strings.showSnippetsTitle,
-            subtitle = strings.showSnippetsSubtitle,
-            checked = showSnippetsInText,
-            onCheckedChange = { viewModel.setShowSnippetsInText(it) }
-        )
-
-        SectionDivider()
-
-        CustomSnippetsSection(
-            snippets = snippets,
-            onAddSnippet = {
-                viewModel.addSnippet(it)
-                onRequestScrollToBottom()
-            },
-            onDeleteSnippet = { viewModel.deleteSnippet(it) }
-        )
-
-        SectionDivider()
-
-        QuickEditKeysSection(
-            selectedKeys = quickEditKeys,
-            onToggleKey = { viewModel.toggleQuickEditKey(it) },
-            onResetDefaults = { viewModel.resetQuickEditKeysToDefault() }
-        )
-
-        SectionDivider()
-
-        MoreSettingsEntryRow(
+        SettingsNavigationRow(
             title = strings.helpEntryTitle,
-            summary = strings.helpEntrySubtitle,
+            trailingText = versionSummary,
             onClick = onOpenHelp
         )
+    }
+}
+
+@Composable
+private fun SettingsNavigationRow(
+    title: String,
+    trailingText: String?,
+    onClick: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (!trailingText.isNullOrBlank()) {
+                Text(
+                    text = trailingText,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = strings.expandDesc,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThemeModeSettingRow(
+    selectedMode: AppThemeMode,
+    onSelectMode: (AppThemeMode) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = strings.darkModeTitle,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(end = 8.dp)
+        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.20f))
+        ) {
+            Row(
+                modifier = Modifier.padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val modes = listOf(
+                    Triple(AppThemeMode.SYSTEM, Icons.Default.BrightnessAuto, strings.languageOptionSystem),
+                    Triple(AppThemeMode.LIGHT, Icons.Default.LightMode, strings.lightThemeTitle),
+                    Triple(AppThemeMode.DARK, Icons.Default.DarkMode, strings.darkThemeTitle)
+                )
+                modes.forEach { (mode, icon, contentDesc) ->
+                    val selected = selectedMode == mode
+                    val segmentBg by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.surface
+                        } else {
+                            Color.Transparent
+                        },
+                        animationSpec = tween(SilentMotion.DURATION_STATE_MS),
+                        label = "themeModeSegBg"
+                    )
+                    val segmentTint by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = tween(SilentMotion.DURATION_STATE_MS),
+                        label = "themeModeSegTint"
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .size(width = 34.dp, height = 28.dp)
+                            .clip(CircleShape)
+                            .clickable { onSelectMode(mode) },
+                        shape = CircleShape,
+                        color = segmentBg,
+                        shadowElevation = if (selected) 1.dp else 0.dp,
+                        border = if (selected) {
+                            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                        } else {
+                            null
+                        }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = contentDesc,
+                                tint = segmentTint,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsDropdownPill(
+    label: String,
+    onClick: () -> Unit,
+    leadingContent: @Composable (() -> Unit)? = null
+) {
+    Surface(
+        modifier = Modifier
+            .height(32.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            leadingContent?.invoke()
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -188,7 +487,8 @@ private fun ThemePalettePickerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -200,36 +500,11 @@ private fun ThemePalettePickerRow(
         )
 
         Box {
-            Surface(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { expanded = true },
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ThemeSwatchDots(swatches = activeSwatches)
-                    Text(
-                        text = activeName,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Icon(
-                        imageVector = Icons.Default.ArrowDropDown,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            SettingsDropdownPill(
+                label = activeName,
+                onClick = { expanded = true },
+                leadingContent = { ThemeSwatchDots(swatches = activeSwatches) }
+            )
 
             DropdownMenu(
                 expanded = expanded,
@@ -326,7 +601,7 @@ private fun ThemeSwatchDots(swatches: List<Color>) {
                     .size(10.dp)
                     .clip(CircleShape)
                     .background(swatch)
-                    .border(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), CircleShape)
+                    .border(0.85.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.26f), CircleShape)
             )
         }
     }
@@ -353,47 +628,34 @@ private fun LanguageSettingRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = strings.languageSettingTitle,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(end = 8.dp)
-        )
+        Row(
+            modifier = Modifier.padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Language,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = strings.languageSettingTitle,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
 
         Box {
-            Surface(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { expanded = true },
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = activeLabel,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Icon(
-                        imageVector = Icons.Default.ArrowDropDown,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            SettingsDropdownPill(
+                label = activeLabel,
+                onClick = { expanded = true }
+            )
 
             DropdownMenu(
                 expanded = expanded,
@@ -401,45 +663,13 @@ private fun LanguageSettingRow(
                 modifier = Modifier.widthIn(min = 190.dp)
             ) {
                 options.forEach { (lang, label) ->
-                    val isSelected = lang == selectedLanguage
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (isSelected) {
-                                            MaterialTheme.colorScheme.surfaceVariant
-                                        } else {
-                                            Color.Transparent
-                                        }
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        },
+                    SettingsDropdownOptionItem(
+                        label = label,
+                        selected = lang == selectedLanguage,
                         onClick = {
                             onSelectLanguage(lang)
                             expanded = false
-                        },
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 1.dp)
+                        }
                     )
                 }
             }
@@ -448,60 +678,47 @@ private fun LanguageSettingRow(
 }
 
 @Composable
-private fun LanguageOptionChip(
+private fun SettingsDropdownOptionItem(
     label: String,
     selected: Boolean,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+    DropdownMenuItem(
+        text = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (selected) {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        } else {
+                            Color.Transparent
+                        }
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
         },
-        animationSpec = tween(SilentMotion.DURATION_STATE_MS),
-        label = "langChipBg"
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 1.dp)
     )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.onPrimary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        animationSpec = tween(SilentMotion.DURATION_STATE_MS),
-        label = "langChipFg"
-    )
-    Surface(
-        modifier = modifier
-            .height(34.dp)
-            .pressScale(interactionSource, pressedScale = 0.96f)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                onClick = onClick
-            ),
-        shape = RoundedCornerShape(8.dp),
-        color = containerColor
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                fontSize = 11.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-    }
 }
 
 @Composable
@@ -514,6 +731,7 @@ private fun ImeSwitchSettingRow(
     val isCustomSaved = normalized.isNotBlank() && !ImeSwitchShortcut.isPreset(normalized)
     var showCustomInput by rememberSaveable { mutableStateOf(isCustomSaved) }
     var customDraft by rememberSaveable { mutableStateOf(if (isCustomSaved) normalized else "") }
+    var expanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(normalized) {
         if (normalized.isNotBlank() && !ImeSwitchShortcut.isPreset(normalized)) {
@@ -522,72 +740,85 @@ private fun ImeSwitchSettingRow(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column {
-            Text(strings.imeSwitchTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            if (strings.imeSwitchSubtitle.isNotBlank()) {
-                Text(
-                    strings.imeSwitchSubtitle,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+    val activeLabel = when {
+        showCustomInput || isCustomSaved -> {
+            if (normalized.isNotBlank() && !ImeSwitchShortcut.isPreset(normalized)) {
+                ImeSwitchShortcut.formatLabel(normalized)
+            } else {
+                strings.imeSwitchPresetCustom
             }
         }
+        normalized.isBlank() -> strings.imeSwitchPresetOff
+        else -> ImeSwitchShortcut.formatLabel(normalized)
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            ImeSwitchShortcut.PRESETS.take(3).forEach { preset ->
-                LanguageOptionChip(
-                    label = ImeSwitchShortcut.formatLabel(preset),
-                    selected = !showCustomInput && normalized == preset,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        showCustomInput = false
-                        onSelectShortcut(preset)
-                    }
+            Text(
+                text = strings.imeSwitchTitle,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(end = 8.dp)
+            )
+
+            Box {
+                SettingsDropdownPill(
+                    label = activeLabel,
+                    onClick = { expanded = true }
                 )
+
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    modifier = Modifier.widthIn(min = 190.dp)
+                ) {
+                    ImeSwitchShortcut.PRESETS.forEach { preset ->
+                        SettingsDropdownOptionItem(
+                            label = ImeSwitchShortcut.formatLabel(preset),
+                            selected = !showCustomInput && normalized == preset,
+                            onClick = {
+                                showCustomInput = false
+                                onSelectShortcut(preset)
+                                expanded = false
+                            }
+                        )
+                    }
+                    SettingsDropdownOptionItem(
+                        label = strings.imeSwitchPresetCustom,
+                        selected = showCustomInput || isCustomSaved,
+                        onClick = {
+                            showCustomInput = true
+                            if (customDraft.isBlank() && normalized.isNotBlank()) {
+                                customDraft = normalized
+                            }
+                            expanded = false
+                        }
+                    )
+                    SettingsDropdownOptionItem(
+                        label = strings.imeSwitchPresetOff,
+                        selected = !showCustomInput && normalized.isBlank(),
+                        onClick = {
+                            showCustomInput = false
+                            onSelectShortcut("")
+                            expanded = false
+                        }
+                    )
+                }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ImeSwitchShortcut.PRESETS.drop(3).forEach { preset ->
-                LanguageOptionChip(
-                    label = ImeSwitchShortcut.formatLabel(preset),
-                    selected = !showCustomInput && normalized == preset,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        showCustomInput = false
-                        onSelectShortcut(preset)
-                    }
-                )
-            }
-            LanguageOptionChip(
-                label = strings.imeSwitchPresetCustom,
-                selected = showCustomInput || isCustomSaved,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    showCustomInput = true
-                    if (customDraft.isBlank() && normalized.isNotBlank()) {
-                        customDraft = normalized
-                    }
-                }
-            )
-            LanguageOptionChip(
-                label = strings.imeSwitchPresetOff,
-                selected = !showCustomInput && normalized.isBlank(),
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    showCustomInput = false
-                    onSelectShortcut("")
-                }
-            )
-        }
+
         AnimatedVisibility(visible = showCustomInput) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -628,9 +859,8 @@ private fun ToggleSettingRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -647,8 +877,11 @@ private fun ToggleSettingRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomSnippetsSection(
+    showSnippets: Boolean,
+    onToggleShowSnippets: (Boolean) -> Unit,
     snippets: List<String>,
     onAddSnippet: (String) -> Unit,
     onDeleteSnippet: (Int) -> Unit
@@ -656,62 +889,103 @@ private fun CustomSnippetsSection(
     val strings = LocalAppStrings.current
     var newSnippetText by rememberSaveable { mutableStateOf("") }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(strings.snippetsTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedTextField(
-                value = newSnippetText,
-                onValueChange = { newSnippetText = it },
-                placeholder = { Text(strings.snippetsPlaceholder) },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
+            Text(strings.snippetsTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Switch(
+                checked = showSnippets,
+                onCheckedChange = onToggleShowSnippets
             )
-            val addInteraction = remember { MutableInteractionSource() }
-            val addEnabled = newSnippetText.isNotBlank()
-            Button(
-                onClick = {
-                    if (newSnippetText.isNotBlank()) {
-                        onAddSnippet(newSnippetText.trim())
-                        newSnippetText = ""
-                    }
-                },
-                enabled = addEnabled,
-                interactionSource = addInteraction,
-                modifier = Modifier.pressScale(addInteraction, pressedScale = 0.95f, enabled = addEnabled)
-            ) {
-                Text(strings.snippetsAddBtn)
-            }
         }
 
-        Column(
-            modifier = Modifier.animateContentSize(animationSpec = tween(200, easing = FastOutSlowInEasing)),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        AnimatedVisibility(
+            visible = showSnippets,
+            enter = SilentMotion.expandSectionTransition(),
+            exit = SilentMotion.collapseSectionTransition()
         ) {
-            snippets.forEachIndexed { index, item ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(item, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    IconButton(
-                        onClick = { onDeleteSnippet(index) },
-                        modifier = Modifier.size(28.dp)
+                    OutlinedTextField(
+                        value = newSnippetText,
+                        onValueChange = { newSnippetText = it },
+                        placeholder = { Text(strings.snippetsPlaceholder) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    val addInteraction = remember { MutableInteractionSource() }
+                    val addEnabled = newSnippetText.isNotBlank()
+                    Button(
+                        onClick = {
+                            if (newSnippetText.isNotBlank()) {
+                                onAddSnippet(newSnippetText.trim())
+                                newSnippetText = ""
+                            }
+                        },
+                        enabled = addEnabled,
+                        interactionSource = addInteraction,
+                        modifier = Modifier.pressScale(addInteraction, pressedScale = 0.95f, enabled = addEnabled)
                     ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = strings.snippetsDeleteDesc,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text(strings.snippetsAddBtn)
+                    }
+                }
+
+                if (snippets.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(animationSpec = tween(200, easing = FastOutSlowInEasing)),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        snippets.forEachIndexed { index, item ->
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = item,
+                                        fontSize = 12.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 220.dp)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onDeleteSnippet(index) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = strings.snippetsDeleteDesc,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -729,7 +1003,12 @@ private fun QuickEditKeysSection(
     val strings = LocalAppStrings.current
     val isDefault = selectedKeys == QuickEditKeys.DEFAULT_IDS
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -779,21 +1058,30 @@ private fun QuickEditSelectableChip(
     val interactionSource = remember { MutableInteractionSource() }
     val bg by animateColorAsState(
         targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
         },
         animationSpec = tween(SilentMotion.DURATION_STATE_MS),
         label = "qeChipBg"
     )
     val fg by animateColorAsState(
         targetValue = if (selected) {
-            MaterialTheme.colorScheme.onPrimary
+            MaterialTheme.colorScheme.onPrimaryContainer
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
         animationSpec = tween(SilentMotion.DURATION_STATE_MS),
         label = "qeChipFg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)
+        },
+        animationSpec = tween(SilentMotion.DURATION_STATE_MS),
+        label = "qeChipBorder"
     )
     Surface(
         modifier = Modifier
@@ -805,7 +1093,8 @@ private fun QuickEditSelectableChip(
                 onClick = onClick
             ),
         shape = RoundedCornerShape(10.dp),
-        color = bg
+        color = bg,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),

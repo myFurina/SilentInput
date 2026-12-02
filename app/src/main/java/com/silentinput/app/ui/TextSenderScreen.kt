@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -31,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -69,6 +71,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.silentinput.app.model.ImeSwitchShortcut
 import com.silentinput.app.model.NativeTouchpadMapper
+import com.silentinput.app.model.QuickEditKeySpec
 import com.silentinput.app.model.QuickEditKeys
 import com.silentinput.app.model.TouchpadContact
 import com.silentinput.app.model.TrackpadTuningConfig
@@ -100,7 +103,6 @@ fun TextSenderScreen(
     trackpadSensitivity: Float = 0.6f,
     trackpadTuning: TrackpadTuningConfig = TrackpadTuningConfig.fromLegacySensitivity(trackpadSensitivity),
     touchpadMaxCoord: Int = NativeTouchpadMapper.LEGACY_MAX_COORD,
-    naturalScrolling: Boolean = true,
     imeSwitchKey: String = ImeSwitchShortcut.DEFAULT,
     onImeSwitchKeyChange: (String) -> Unit = {},
     onSendText: (String) -> Unit,
@@ -236,8 +238,9 @@ fun TextSenderScreen(
                 // Card 1: Unified M3 Expressive Composer Surface (Input + 1-Tap Mode + Options + Primary CTA)
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -365,8 +368,9 @@ fun TextSenderScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)),
                                 modifier = Modifier.horizontalScroll(rememberScrollState())
                             ) {
                                 Row(
@@ -407,12 +411,13 @@ fun TextSenderScreen(
                                     ImeSwitchMenuButton(
                                         label = strings.txtPasswordImeBtn,
                                         activeImeShortcut = imeSwitchKey.ifBlank { ImeSwitchShortcut.DEFAULT },
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        horizontalPadding = 9.dp,
-                                        verticalPadding = 6.dp,
-                                        cornerRadius = 11.dp,
-                                        fontSize = 11.sp,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)),
+                                        horizontalPadding = 10.dp,
+                                        height = 30.dp,
+                                        cornerRadius = 15.dp,
+                                        fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Normal,
                                         settingsLabel = strings.imeSwitchQuickMenuSettings,
                                         isHapticEnabled = isHapticEnabled,
@@ -437,17 +442,22 @@ fun TextSenderScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FilledTonalButton(
+                            OutlinedButton(
                                 onClick = onPullPcClipboard,
                                 enabled = isConnected,
-                                modifier = Modifier.height(46.dp),
-                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.height(42.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)),
                                 contentPadding = PaddingValues(horizontal = 12.dp)
                             ) {
                                 Icon(
                                     Icons.Default.ContentPaste,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
@@ -463,25 +473,29 @@ fun TextSenderScreen(
                                 onClick = { sendText(activeText) },
                                 enabled = sendEnabled,
                                 interactionSource = sendInteraction,
+                                colors = ButtonDefaults.buttonColors(
+                                    disabledContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(46.dp)
+                                    .height(42.dp)
                                     .pressScale(sendInteraction, pressedScale = 0.97f, enabled = sendEnabled),
-                                shape = RoundedCornerShape(14.dp)
+                                shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.Send,
                                     contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(strings.txtSendToPc, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(strings.txtSendToPc, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
 
-                // Quick Snippets Strip (hidden in Password mode to avoid accidental append)
+                // Quick Snippets Strip (light pills with soft right-edge fade)
                 AnimatedVisibility(
                     visible = showSnippets && !isPasswordMode,
                     enter = fadeIn(tween(180)) + expandVertically(),
@@ -492,10 +506,12 @@ fun TextSenderScreen(
                     LazyRow(
                         state = snippetsListState,
                         flingBehavior = snippetsFling,
+                        contentPadding = PaddingValues(end = 14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .horizontalRightFadeEdge(fadeStartFraction = 0.88f)
                             .clipToBounds(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         itemsIndexed(
@@ -504,153 +520,159 @@ fun TextSenderScreen(
                         ) { _, snippet ->
                             Surface(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .height(30.dp)
+                                    .clip(CircleShape)
                                     .clickable { onInputTextChange(inputText + snippet) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
                             ) {
-                                Text(
-                                    text = snippet,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = snippet,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                         item(key = "add_snippet_chip") {
                             Surface(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .height(30.dp)
+                                    .clip(CircleShape)
                                     .clickable(onClick = onOpenSettings),
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
                             ) {
-                                Text(
-                                    text = strings.txtAddSnippetChip,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = strings.txtAddSnippetChip,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // Snap-Scrollable Quick Edit Keys Bar (No Card/Title Clutter + Trailing "+" Jump to Settings)
+                // Uniform Quick Edit Keys Bar + Pinned Right "+" Customize Button
                 val resolvedEditSpecs = remember(quickEditKeys) {
                     quickEditKeys.mapNotNull { QuickEditKeys.findSpec(it) }
                 }
-                val editListState = rememberLazyListState()
-                val editFling = rememberSnapFlingBehavior(lazyListState = editListState)
-                LazyRow(
-                    state = editListState,
-                    flingBehavior = editFling,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clipToBounds(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                val editBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
+                val editBg = MaterialTheme.colorScheme.surface
+                val editFg = MaterialTheme.colorScheme.onSurface
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(
-                        items = resolvedEditSpecs,
-                        key = { it.id }
-                    ) { spec ->
-                        val label = QuickEditKeys.chipLabel(spec.id, strings, imeSwitchKey)
-                        val isBackspace = spec.id == "backspace"
-                        val chipBg = if (isBackspace) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        }
-                        val chipFg = if (isBackspace) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-
-                        when {
-                            spec.id == QuickEditKeys.IME_SWITCH_ID -> {
-                                ImeSwitchMenuButton(
-                                    label = label,
-                                    activeImeShortcut = imeSwitchKey.ifBlank { ImeSwitchShortcut.DEFAULT },
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                    horizontalPadding = 14.dp,
-                                    height = 40.dp,
-                                    cornerRadius = 13.dp,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    settingsLabel = strings.imeSwitchQuickMenuSettings,
+                    if (resolvedEditSpecs.size <= 5) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            resolvedEditSpecs.forEach { spec ->
+                                QuickEditBarItem(
+                                    spec = spec,
+                                    label = QuickEditKeys.chipLabel(spec.id, strings, imeSwitchKey),
+                                    imeSwitchKey = imeSwitchKey,
                                     isHapticEnabled = isHapticEnabled,
+                                    editBg = editBg,
+                                    editFg = editFg,
+                                    editBorder = editBorder,
+                                    horizontalPadding = 6.dp,
+                                    modifier = Modifier.weight(1f),
+                                    settingsLabel = strings.imeSwitchQuickMenuSettings,
                                     onSendKey = { sendKey(it) },
                                     onImeSwitchKeyChange = onImeSwitchKeyChange,
                                     onOpenSettings = onOpenSettings
                                 )
                             }
-                            spec.repeatable -> {
-                                RepeatableEditKey(
-                                    label = label,
-                                    modifier = Modifier.widthIn(min = 68.dp),
-                                    horizontalPadding = 14.dp,
-                                    height = 40.dp,
-                                    cornerRadius = 13.dp,
-                                    fontSize = if (spec.id in listOf("left", "right", "up", "down")) 15.sp else 12.sp,
-                                    containerColor = chipBg,
-                                    contentColor = chipFg,
-                                    onRepeat = { sendKey(spec.id) }
-                                )
-                            }
-                            else -> {
-                                TonalActionEditKey(
-                                    label = label,
-                                    modifier = Modifier.widthIn(min = 68.dp),
-                                    horizontalPadding = 14.dp,
-                                    height = 40.dp,
-                                    cornerRadius = 13.dp,
-                                    containerColor = chipBg,
-                                    contentColor = chipFg,
-                                    onClick = { sendKey(spec.id) }
+                        }
+                    } else {
+                        val editListState = rememberLazyListState()
+                        val editFling = rememberSnapFlingBehavior(lazyListState = editListState)
+                        LazyRow(
+                            state = editListState,
+                            flingBehavior = editFling,
+                            contentPadding = PaddingValues(end = 14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalRightFadeEdge(fadeStartFraction = 0.86f)
+                                .clipToBounds(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            items(
+                                items = resolvedEditSpecs,
+                                key = { it.id }
+                            ) { spec ->
+                                QuickEditBarItem(
+                                    spec = spec,
+                                    label = QuickEditKeys.chipLabel(spec.id, strings, imeSwitchKey),
+                                    imeSwitchKey = imeSwitchKey,
+                                    isHapticEnabled = isHapticEnabled,
+                                    editBg = editBg,
+                                    editFg = editFg,
+                                    editBorder = editBorder,
+                                    horizontalPadding = 12.dp,
+                                    modifier = Modifier.widthIn(min = 60.dp),
+                                    settingsLabel = strings.imeSwitchQuickMenuSettings,
+                                    onSendKey = { sendKey(it) },
+                                    onImeSwitchKeyChange = onImeSwitchKeyChange,
+                                    onOpenSettings = onOpenSettings
                                 )
                             }
                         }
                     }
 
-                    item(key = "add_edit_key_chip") {
-                        val plusInteraction = remember { MutableInteractionSource() }
-                        Surface(
-                            modifier = Modifier
-                                .height(40.dp)
-                                .widthIn(min = 44.dp)
-                                .pressScale(plusInteraction, pressedScale = 0.94f)
-                                .clip(RoundedCornerShape(13.dp))
-                                .clickable(
-                                    interactionSource = plusInteraction,
-                                    indication = LocalIndication.current,
-                                    onClick = onOpenSettings
-                                ),
-                            shape = RoundedCornerShape(13.dp),
-                            color = MaterialTheme.colorScheme.surface
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = strings.quickEdit.addEditKeyChip,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
+                    val plusInteraction = remember { MutableInteractionSource() }
+                    Surface(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .pressScale(plusInteraction, pressedScale = 0.94f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(
+                                interactionSource = plusInteraction,
+                                indication = LocalIndication.current,
+                                onClick = onOpenSettings
+                            ),
+                        shape = RoundedCornerShape(10.dp),
+                        color = editBg,
+                        border = editBorder
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = strings.quickEdit.addEditKeyChip,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
 
-                // Dedicated Split Row: Left = Newline (Shift+Enter) | Right = Enter
+                // Dedicated Split Row: Left = Newline | Right = Enter (sole green highlight)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -660,34 +682,27 @@ fun TextSenderScreen(
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .height(42.dp)
                             .pressScale(newlineInteraction, pressedScale = 0.96f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable(
                                 interactionSource = newlineInteraction,
                                 indication = LocalIndication.current,
                                 onClick = { sendKey("shift+enter") }
                             ),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
                     ) {
-                        Row(
+                        Box(
                             modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = strings.quickEdit.newlineBtn,
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Shift+Enter",
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
                             )
                         }
@@ -697,16 +712,17 @@ fun TextSenderScreen(
                     Surface(
                         modifier = Modifier
                             .weight(1.22f)
-                            .height(46.dp)
+                            .height(42.dp)
                             .pressScale(enterInteraction, pressedScale = 0.96f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable(
                                 interactionSource = enterInteraction,
                                 indication = LocalIndication.current,
                                 onClick = { sendKey("enter") }
                             ),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
                     ) {
                         Row(
                             modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
@@ -722,7 +738,7 @@ fun TextSenderScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = strings.quickEdit.enterBtn,
-                                fontSize = 15.sp,
+                                fontSize = 14.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1
@@ -750,7 +766,6 @@ fun TextSenderScreen(
                 TrackpadSurface(
                     sensitivity = trackpadSensitivity,
                     tuning = trackpadTuning,
-                    naturalScrolling = naturalScrolling,
                     hiResScroll = supportsHiResWheel,
                     isHapticEnabled = isHapticEnabled,
                     nativeTouchpadActive = nativeTouchpadActive,
@@ -770,6 +785,74 @@ fun TextSenderScreen(
                     }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickEditBarItem(
+    spec: QuickEditKeySpec,
+    label: String,
+    imeSwitchKey: String,
+    isHapticEnabled: Boolean,
+    editBg: Color,
+    editFg: Color,
+    editBorder: BorderStroke,
+    horizontalPadding: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    settingsLabel: String,
+    onSendKey: (String) -> Unit,
+    onImeSwitchKeyChange: (String) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    when {
+        spec.id == QuickEditKeys.IME_SWITCH_ID -> {
+            ImeSwitchMenuButton(
+                label = label,
+                activeImeShortcut = imeSwitchKey.ifBlank { ImeSwitchShortcut.DEFAULT },
+                modifier = modifier,
+                containerColor = editBg,
+                contentColor = editFg,
+                border = editBorder,
+                horizontalPadding = horizontalPadding,
+                height = 38.dp,
+                cornerRadius = 10.dp,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                settingsLabel = settingsLabel,
+                isHapticEnabled = isHapticEnabled,
+                onSendKey = onSendKey,
+                onImeSwitchKeyChange = onImeSwitchKeyChange,
+                onOpenSettings = onOpenSettings
+            )
+        }
+        spec.repeatable -> {
+            RepeatableEditKey(
+                label = label,
+                modifier = modifier,
+                horizontalPadding = horizontalPadding,
+                height = 38.dp,
+                cornerRadius = 10.dp,
+                fontSize = if (spec.id in listOf("left", "right", "up", "down")) 15.sp else 12.sp,
+                fontWeight = FontWeight.Medium,
+                containerColor = editBg,
+                contentColor = editFg,
+                border = editBorder,
+                onRepeat = { onSendKey(spec.id) }
+            )
+        }
+        else -> {
+            TonalActionEditKey(
+                label = label,
+                modifier = modifier,
+                horizontalPadding = horizontalPadding,
+                height = 38.dp,
+                cornerRadius = 10.dp,
+                containerColor = editBg,
+                contentColor = editFg,
+                border = editBorder,
+                onClick = { onSendKey(spec.id) }
+            )
         }
     }
 }
